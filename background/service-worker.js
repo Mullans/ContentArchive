@@ -7,17 +7,55 @@
  *   - Auto-mode navigation detection
  *   - Badge notifications for pending payloads
  *
- * Turndown + markdown helpers are imported so the service worker can build
- * Markdown without sending HTML back to the popup.
+ * HTML→Markdown conversion happens in the popup (full DOM guaranteed).
+ * The service worker receives a pre-converted markdownBody string.
  */
 
 'use strict';
 
 importScripts(
-  '/shared/turndown.js',
   '/shared/rules.js',
-  '/shared/markdown.js',
 );
+
+// ---------------------------------------------------------------------------
+// DOM-free markdown helpers (no Turndown / DOMParser dependency)
+// ---------------------------------------------------------------------------
+
+function guessExtension(src) {
+  if (src.startsWith('data:')) {
+    const mime = src.split(';')[0].split(':')[1] || '';
+    return mime.split('/')[1] || 'png';
+  }
+  const path = src.split('?')[0];
+  const ext = path.split('.').pop()?.toLowerCase();
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'bmp'].includes(ext)) {
+    return ext === 'jpeg' ? 'jpg' : ext;
+  }
+  return 'jpg';
+}
+
+function assignImageFilenames(images) {
+  const count = images.length;
+  const padLen = count > 99 ? 3 : 2;
+  return images.map((img, i) => String(i + 1).padStart(padLen, '0') + '.' + guessExtension(img.src));
+}
+
+function buildFrontMatter({ url, title, capturedAt, type, images, ruleId }) {
+  const lines = [
+    '---',
+    `url: ${url}`,
+    `title: ${title.replace(/:/g, '&#58;')}`,
+    `captured_at: ${capturedAt}`,
+    `type: ${type}`,
+    `rule_id: ${ruleId}`,
+  ];
+  if (images && images.length > 0) {
+    lines.push('images:');
+    for (const img of images) lines.push(`  - ${img}`);
+  }
+  lines.push('---');
+  return lines.join('\n');
+}
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -120,7 +158,7 @@ async function bumpVersion(domain, slug) {
  */
 async function archivePayload(payload, opts) {
   opts = opts || {};
-  const { url, title, type, ruleId, images, textHtml, slug } = payload;
+  const { url, title, type, ruleId, images, markdownBody, slug } = payload;
 
   const rules = await getRules();
   const rule = rules.find(r => r.id === ruleId) || {};
@@ -136,7 +174,12 @@ async function archivePayload(payload, opts) {
   const filenames = assignImageFilenames(images || []);
 
   // Build index.md content
-  const indexContent = buildIndexMd(payload, filenames, capturedAt);
+  const frontMatter = buildFrontMatter({
+    url, title: title || 'Untitled', capturedAt, type, images: filenames, ruleId,
+  });
+  const indexContent = markdownBody
+    ? frontMatter + '\n\n' + markdownBody
+    : frontMatter;
 
   // Version check (if versionOnChange)
   let version = 1;

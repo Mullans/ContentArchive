@@ -198,6 +198,13 @@ async function doArchive(force) {
     payload.images = payload.images.filter((_, i) => selectedImages.has(i));
   }
 
+  // Convert HTML → Markdown in the popup (full DOM available here).
+  // The service worker has no guaranteed DOMParser access.
+  if (payload.textHtml) {
+    payload.markdownBody = htmlToMarkdown(payload.textHtml);
+    delete payload.textHtml;
+  }
+
   const response = await chrome.runtime.sendMessage({
     type: 'ARCHIVE',
     payload,
