@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ContentArchive</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, sans-serif;
+      font-size: 13px;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      width: 380px;
+      min-height: 80px;
+      max-height: 600px;
+      overflow-y: auto;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: #16213e;
+      border-bottom: 1px solid #0f3460;
+    }
+
+    header h1 {
+      font-size: 14px;
+      font-weight: 600;
+      color: #e94560;
+      letter-spacing: 0.5px;
+    }
+
+    header a {
+      font-size: 11px;
+      color: #888;
+      text-decoration: none;
+    }
+
+    header a:hover { color: #aaa; }
+
+    #status-bar {
+      padding: 10px 14px;
+      font-size: 12px;
+      color: #aaa;
+      text-align: center;
+      min-height: 40px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #status-bar.error { color: #e94560; }
+    #status-bar.success { color: #4caf50; }
+
+    #review-panel { display: none; padding: 12px 14px; }
+
+    .field-row {
+      margin-bottom: 10px;
+    }
+
+    label {
+      display: block;
+      font-size: 11px;
+      color: #888;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      background: #0f3460;
+      border: 1px solid #1a4a80;
+      border-radius: 4px;
+      color: #e0e0e0;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+
+    input[type="text"]:focus {
+      outline: none;
+      border-color: #e94560;
+    }
+
+    /* Image grid */
+    #image-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+      gap: 6px;
+      max-height: 220px;
+      overflow-y: auto;
+      background: #0a0a1a;
+      border-radius: 4px;
+      padding: 6px;
+    }
+
+    .img-thumb {
+      position: relative;
+      aspect-ratio: 3/4;
+      background: #111;
+      border-radius: 3px;
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .img-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .img-thumb.deselected { opacity: 0.3; }
+
+    .img-thumb .check-overlay {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 16px;
+      height: 16px;
+      background: #e94560;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      color: white;
+    }
+
+    .img-thumb.deselected .check-overlay { display: none; }
+
+    /* Text preview */
+    #text-preview {
+      background: #0a0a1a;
+      border-radius: 4px;
+      padding: 8px;
+      font-size: 11px;
+      color: #aaa;
+      white-space: pre-wrap;
+      max-height: 100px;
+      overflow-y: auto;
+      font-family: monospace;
+      line-height: 1.5;
+    }
+
+    .section-label {
+      font-size: 10px;
+      color: #666;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 6px;
+    }
+
+    /* Duplicate warning */
+    #dup-warning {
+      display: none;
+      background: #3a1a00;
+      border: 1px solid #8b4500;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 11px;
+      color: #ffaa44;
+      margin-bottom: 10px;
+    }
+
+    /* Action buttons */
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    button {
+      flex: 1;
+      padding: 8px;
+      border: none;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+
+    button:hover { opacity: 0.85; }
+    button:disabled { opacity: 0.4; cursor: default; }
+
+    #btn-archive {
+      background: #e94560;
+      color: white;
+    }
+
+    #btn-cancel {
+      background: #0f3460;
+      color: #aaa;
+    }
+
+    #btn-force {
+      display: none;
+      background: #8b4500;
+      color: #ffaa44;
+      flex: none;
+      padding: 8px 12px;
+      font-size: 11px;
+    }
+
+    /* Count info */
+    .meta-row {
+      display: flex;
+      gap: 10px;
+      font-size: 11px;
+      color: #666;
+      margin-bottom: 8px;
+    }
+
+    .meta-row span { font-weight: 600; color: #888; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ContentArchive</h1>
+    <a href="#" id="options-link">Options</a>
+  </header>
+
+  <div id="status-bar">Checking page…</div>
+
+  <div id="review-panel">
+    <div id="dup-warning">
+      ⚠ This URL has already been archived.
+    </div>
+
+    <div class="field-row">
+      <label for="title-input">Title</label>
+      <input type="text" id="title-input" placeholder="Page title…">
+    </div>
+
+    <div class="meta-row" id="meta-row"></div>
+
+    <!-- Image grid (hidden for text-only) -->
+    <div id="image-section">
+      <div class="section-label">Images <small id="img-count"></small></div>
+      <div id="image-grid"></div>
+    </div>
+
+    <!-- Text preview (hidden for comic-only) -->
+    <div id="text-section" style="display:none; margin-top:10px;">
+      <div class="section-label">Text preview</div>
+      <div id="text-preview"></div>
+    </div>
+
+    <div class="btn-row">
+      <button id="btn-cancel">Cancel</button>
+      <button id="btn-force">Re-archive</button>
+      <button id="btn-archive">Archive</button>
+    </div>
+  </div>
+
+  <script src="/shared/turndown.js"></script>
+  <script src="/shared/rules.js"></script>
+  <script src="/shared/markdown.js"></script>
+  <script src="/popup/popup.js"></script>
+</body>
+</html>

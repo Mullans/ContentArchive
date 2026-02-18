@@ -1,0 +1,46 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+.Python
+.python-version
+.venv/
+venv/
+env/
+.venv-wsl/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+site/
+.eggs/
+*.egg-info/
+pip-wheel-metadata/
+
+# Chrome extension / web tooling
+node_modules/
+coverage/
+web-ext-artifacts/
+*.crx
+*.pem
+*.zip
+
+# Local environment/secrets
+.env
+.venv-wsl
+
+# Local agent/tool settings
+.claude/settings.local.json

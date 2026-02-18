@@ -1,0 +1,227 @@
+/**
+ * popup/popup.js
+ * Manual trigger + review UI.
+ *
+ * Flow:
+ *  1. On open, check for a pending auto-mode payload (badge flow).
+ *  2. If none, send EXTRACT message to the active tab's content script.
+ *  3. Show review UI: editable title, image thumbs with checkboxes, text preview.
+ *  4. On "Archive" confirm, send ARCHIVE message to service worker.
+ */
+
+'use strict';
+
+// ---------------------------------------------------------------------------
+// DOM refs
+// ---------------------------------------------------------------------------
+
+const statusBar   = document.getElementById('status-bar');
+const reviewPanel = document.getElementById('review-panel');
+const titleInput  = document.getElementById('title-input');
+const imageGrid   = document.getElementById('image-grid');
+const imageSection = document.getElementById('image-section');
+const imgCount    = document.getElementById('img-count');
+const textSection = document.getElementById('text-section');
+const textPreview = document.getElementById('text-preview');
+const dupWarning  = document.getElementById('dup-warning');
+const metaRow     = document.getElementById('meta-row');
+const btnArchive  = document.getElementById('btn-archive');
+const btnCancel   = document.getElementById('btn-cancel');
+const btnForce    = document.getElementById('btn-force');
+const optionsLink = document.getElementById('options-link');
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+let currentPayload = null;
+let selectedImages = new Set(); // indices of selected images
+
+// ---------------------------------------------------------------------------
+// Init
+// ---------------------------------------------------------------------------
+
+document.addEventListener('DOMContentLoaded', init);
+
+async function init() {
+  optionsLink.addEventListener('click', e => {
+    e.preventDefault();
+    chrome.runtime.openOptionsPage();
+  });
+
+  btnCancel.addEventListener('click', () => window.close());
+  btnArchive.addEventListener('click', () => doArchive(false));
+  btnForce.addEventListener('click', () => doArchive(true));
+
+  // Check for pending auto-mode payload first
+  const pendingResp = await chrome.runtime.sendMessage({ type: 'GET_PENDING' });
+  if (pendingResp?.payload) {
+    await chrome.runtime.sendMessage({ type: 'CLEAR_PENDING' });
+    await showReview(pendingResp.payload);
+    return;
+  }
+
+  // Manual mode: extract from active tab
+  setStatus('Extracting…');
+  let tab;
+  try {
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  } catch (err) {
+    return setStatus(`Error: ${err.message}`, 'error');
+  }
+
+  if (!tab?.id) return setStatus('No active tab found.', 'error');
+
+  let response;
+  try {
+    response = await chrome.tabs.sendMessage(tab.id, { type: 'EXTRACT' });
+  } catch (err) {
+    return setStatus('Content script not ready. Reload the page and try again.', 'error');
+  }
+
+  if (!response) return setStatus('No response from content script.', 'error');
+  if (response.error) return setStatus(`Error: ${response.error}`, 'error');
+  if (!response.payload) return setStatus('Nothing to archive on this page.', 'error');
+
+  await showReview(response.payload);
+}
+
+// ---------------------------------------------------------------------------
+// Review UI
+// ---------------------------------------------------------------------------
+
+async function showReview(payload) {
+  currentPayload = payload;
+
+  // Check for duplicate
+  const visitedResp = await chrome.runtime.sendMessage({ type: 'IS_VISITED', url: payload.url });
+  if (visitedResp?.visited) {
+    dupWarning.style.display = 'block';
+    btnForce.style.display = 'block';
+  }
+
+  // Title
+  titleInput.value = payload.title || '';
+
+  // Meta row
+  const parts = [];
+  if (payload.images?.length) parts.push(`${payload.images.length} image${payload.images.length !== 1 ? 's' : ''}`);
+  if (payload.textHtml) parts.push('text');
+  parts.push(payload.ruleId || '');
+  metaRow.innerHTML = parts.map(p => `<span>${p}</span>`).join(' · ');
+
+  // Images
+  if (payload.images?.length) {
+    imageSection.style.display = 'block';
+    imgCount.textContent = `(${payload.images.length})`;
+    renderImageGrid(payload.images);
+  } else {
+    imageSection.style.display = 'none';
+  }
+
+  // Text preview
+  if (payload.textHtml) {
+    textSection.style.display = 'block';
+    const md = htmlToMarkdown(payload.textHtml);
+    textPreview.textContent = md.slice(0, 400) + (md.length > 400 ? '…' : '');
+  } else {
+    textSection.style.display = 'none';
+  }
+
+  statusBar.style.display = 'none';
+  reviewPanel.style.display = 'block';
+}
+
+function renderImageGrid(images) {
+  imageGrid.innerHTML = '';
+  selectedImages = new Set(images.map((_, i) => i)); // all selected by default
+
+  images.forEach((img, i) => {
+    const thumb = document.createElement('div');
+    thumb.className = 'img-thumb';
+    thumb.dataset.idx = i;
+
+    const imgEl = document.createElement('img');
+    // Use a small thumbnail src — avoid loading large images in popup
+    imgEl.src = img.src;
+    imgEl.alt = img.alt || '';
+    imgEl.loading = 'lazy';
+    imgEl.onerror = () => { imgEl.style.display = 'none'; };
+
+    const check = document.createElement('div');
+    check.className = 'check-overlay';
+    check.textContent = '✓';
+
+    thumb.appendChild(imgEl);
+    thumb.appendChild(check);
+    imageGrid.appendChild(thumb);
+
+    thumb.addEventListener('click', () => {
+      if (selectedImages.has(i)) {
+        selectedImages.delete(i);
+        thumb.classList.add('deselected');
+      } else {
+        selectedImages.add(i);
+        thumb.classList.remove('deselected');
+      }
+      updateArchiveButton();
+    });
+  });
+
+  updateArchiveButton();
+}
+
+function updateArchiveButton() {
+  const hasContent = selectedImages.size > 0 || (currentPayload?.textHtml);
+  btnArchive.disabled = !hasContent;
+}
+
+// ---------------------------------------------------------------------------
+// Archive action
+// ---------------------------------------------------------------------------
+
+async function doArchive(force) {
+  if (!currentPayload) return;
+
+  btnArchive.disabled = true;
+  btnForce.disabled = true;
+  setStatus('Archiving…');
+  reviewPanel.style.display = 'none';
+  statusBar.style.display = 'flex';
+
+  // Apply user edits
+  const payload = { ...currentPayload };
+  payload.title = titleInput.value.trim() || payload.title;
+
+  // Filter images to only selected
+  if (payload.images) {
+    payload.images = payload.images.filter((_, i) => selectedImages.has(i));
+  }
+
+  const response = await chrome.runtime.sendMessage({
+    type: 'ARCHIVE',
+    payload,
+    opts: { forceRearchive: force },
+  });
+
+  if (response?.error) {
+    return setStatus(`Archive failed: ${response.error}`, 'error');
+  }
+
+  if (response?.skipped) {
+    return setStatus('Already archived. Use "Re-archive" to overwrite.', 'error');
+  }
+
+  setStatus(`Archived! (${response?.fileCount ?? '?'} files)`, 'success');
+  setTimeout(() => window.close(), 1800);
+}
+
+// ---------------------------------------------------------------------------
+// Status helper
+// ---------------------------------------------------------------------------
+
+function setStatus(msg, cls) {
+  statusBar.textContent = msg;
+  statusBar.className = cls || '';
+  statusBar.style.display = 'flex';
+}

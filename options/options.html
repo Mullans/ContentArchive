@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ContentArchive – Options</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, sans-serif;
+      font-size: 14px;
+      background: #1a1a2e;
+      color: #e0e0e0;
+      min-height: 100vh;
+      padding: 24px;
+    }
+
+    h1 {
+      font-size: 20px;
+      font-weight: 700;
+      color: #e94560;
+      margin-bottom: 24px;
+    }
+
+    h2 {
+      font-size: 15px;
+      font-weight: 600;
+      color: #ccc;
+      margin-bottom: 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid #0f3460;
+    }
+
+    section {
+      background: #16213e;
+      border-radius: 8px;
+      padding: 18px;
+      margin-bottom: 20px;
+    }
+
+    /* Auto mode toggle */
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .toggle-desc {
+      font-size: 12px;
+      color: #888;
+      margin-top: 6px;
+    }
+
+    .switch {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+
+    .switch input { display: none; }
+
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      background: #0f3460;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .switch input:checked + .switch-track { background: #e94560; }
+
+    .switch-thumb {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 18px;
+      height: 18px;
+      background: white;
+      border-radius: 50%;
+      transition: transform 0.2s;
+      pointer-events: none;
+    }
+
+    .switch input:checked ~ .switch-thumb { transform: translateX(20px); }
+
+    /* Rules list */
+    #rules-list { list-style: none; }
+
+    #rules-list li {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 0;
+      border-bottom: 1px solid #0a1628;
+    }
+
+    #rules-list li:last-child { border-bottom: none; }
+
+    .rule-info { flex: 1; }
+    .rule-label { font-weight: 600; }
+    .rule-meta { font-size: 11px; color: #666; margin-top: 2px; }
+
+    /* History list */
+    #history-list {
+      max-height: 300px;
+      overflow-y: auto;
+      font-size: 12px;
+    }
+
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px solid #0a1628;
+      gap: 8px;
+    }
+
+    .history-url {
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #88aacc;
+    }
+
+    .btn-small {
+      background: #0f3460;
+      color: #aaa;
+      border: none;
+      border-radius: 3px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .btn-small:hover { background: #1a4a80; }
+
+    /* Primary button */
+    .btn-primary {
+      background: #e94560;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+
+    .btn-primary:hover { opacity: 0.85; }
+
+    .btn-danger {
+      background: #5a1a1a;
+      color: #e94560;
+      border: none;
+      border-radius: 4px;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-danger:hover { opacity: 0.85; }
+
+    #save-status {
+      font-size: 12px;
+      color: #4caf50;
+      margin-left: 12px;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+
+    #save-status.visible { opacity: 1; }
+
+    .empty-state {
+      color: #555;
+      font-size: 12px;
+      padding: 12px 0;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <h1>ContentArchive Options</h1>
+
+  <!-- Auto-mode toggle -->
+  <section>
+    <h2>Auto Mode</h2>
+    <div class="toggle-row">
+      <div>
+        <div>Automatically archive pages as you browse</div>
+        <div class="toggle-desc">
+          When enabled, matched pages trigger a review badge automatically.
+        </div>
+      </div>
+      <label class="switch">
+        <input type="checkbox" id="auto-mode-toggle">
+        <div class="switch-track"></div>
+        <div class="switch-thumb"></div>
+      </label>
+    </div>
+  </section>
+
+  <!-- Rules -->
+  <section>
+    <h2>Site Rules</h2>
+    <ul id="rules-list">
+      <li class="empty-state">Loading…</li>
+    </ul>
+  </section>
+
+  <!-- Archive history -->
+  <section>
+    <h2>Archive History</h2>
+    <div id="history-list">
+      <div class="empty-state">No pages archived yet.</div>
+    </div>
+    <button class="btn-danger" id="btn-clear-history" style="margin-top:12px;">Clear History</button>
+  </section>
+
+  <div style="display:flex; align-items:center;">
+    <button class="btn-primary" id="btn-save">Save Settings</button>
+    <span id="save-status">Saved!</span>
+  </div>
+
+  <script src="/shared/rules.js"></script>
+  <script src="/options/options.js"></script>
+</body>
+</html>

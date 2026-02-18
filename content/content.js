@@ -1,0 +1,98 @@
+/**
+ * content/content.js
+ * Content script injected into matched pages.
+ * Listens for messages from the popup and service worker,
+ * orchestrates extraction, and returns payloads.
+ *
+ * Dependencies (loaded before this file by content_scripts order):
+ *   shared/rules.js   → matchRule, extractTitle, urlToSlug, mergeRules
+ *   shared/extractor.js → waitForContent, extractContent, fetchAsBuffer
+ */
+
+'use strict';
+
+// ---------------------------------------------------------------------------
+// Initialisation
+// ---------------------------------------------------------------------------
+
+let _cachedRules = null;
+
+/**
+ * Load merged rule list from storage on first access.
+ * Falls back to built-ins if storage is unavailable.
+ */
+async function getRules() {
+  if (_cachedRules) return _cachedRules;
+  try {
+    const data = await chrome.storage.local.get('rules');
+    _cachedRules = mergeRules(data.rules || []);
+  } catch {
+    _cachedRules = mergeRules([]);
+  }
+  return _cachedRules;
+}
+
+// ---------------------------------------------------------------------------
+// Message handler
+// ---------------------------------------------------------------------------
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg.type === 'EXTRACT') {
+    handleExtract(msg).then(sendResponse).catch(err => {
+      sendResponse({ error: err.message || String(err) });
+    });
+    return true; // keep message channel open for async response
+  }
+
+  if (msg.type === 'FETCH_BLOB') {
+    // Service worker asks content script to fetch a cookie-gated image
+    fetchAsBuffer(msg.url).then(result => {
+      if (!result) { sendResponse({ error: 'fetch failed' }); return; }
+      // ArrayBuffer can't cross the message boundary directly — send as Array
+      sendResponse({
+        bytes: Array.from(new Uint8Array(result.buffer)),
+        mimeType: result.mimeType,
+      });
+    });
+    return true;
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Extraction handler
+// ---------------------------------------------------------------------------
+
+async function handleExtract(msg) {
+  const rules = await getRules();
+  const url = location.href;
+
+  // Find matching rule
+  const rule = matchRule(url, rules);
+  if (!rule) {
+    return { error: `No rule matches URL: ${url}` };
+  }
+
+  // Wait for the content element to appear (lazy/SPA pages)
+  await waitForContent(rule, msg.timeoutMs || 5000);
+
+  // Extract title
+  const title = extractTitle(rule);
+
+  // Extract content
+  const payload = await extractContent(rule, { title });
+
+  // Derive folder slug
+  payload.slug = urlToSlug(url, rule);
+
+  return { ok: true, payload };
+}
+
+// ---------------------------------------------------------------------------
+// Storage change listener (invalidate rule cache when options page saves)
+// ---------------------------------------------------------------------------
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.rules) {
+    _cachedRules = null;
+  }
+});
