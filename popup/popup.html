@@ -217,6 +217,20 @@
     }
 
     .meta-row span { font-weight: 600; color: #888; }
+
+    /* Zip toggle */
+    #zip-label {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: #888;
+      cursor: pointer;
+      flex: none;
+      white-space: nowrap;
+    }
+
+    #zip-label input[type="checkbox"] { cursor: pointer; }
   </style>
 </head>
 <body>
@@ -254,6 +268,7 @@
     <div class="btn-row">
       <button id="btn-cancel">Cancel</button>
       <button id="btn-force">Re-archive</button>
+      <label id="zip-label"><input type="checkbox" id="zip-toggle"> Zip</label>
       <button id="btn-archive">Archive</button>
     </div>
   </div>

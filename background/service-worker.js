@@ -15,6 +15,7 @@
 
 importScripts(
   '/shared/rules.js',
+  '/shared/fflate.js',
 );
 
 // ---------------------------------------------------------------------------
@@ -64,7 +65,7 @@ function buildFrontMatter({ url, title, capturedAt, type, images, ruleId }) {
 const BASE_DIR = 'ContentArchive';
 const VISITED_KEY = 'visitedUrls';
 const RULES_KEY = 'rules';
-const PENDING_KEY = 'pendingPayload'; // stored in session for badge flow
+const PENDING_MAP_KEY = 'pendingByTab'; // session storage: map of tabId → payload
 const AUTO_MODE_KEY = 'autoMode';
 
 // ---------------------------------------------------------------------------
@@ -148,6 +149,49 @@ async function bumpVersion(domain, slug) {
 }
 
 // ---------------------------------------------------------------------------
+// Zip archive helper
+// ---------------------------------------------------------------------------
+
+/**
+ * Bundle index.md + images into a single .zip and return a data URL for download.
+ * Uses fflate (UMD, loaded via importScripts), level 0 (store) for images.
+ */
+async function archiveAsZip(images, filenames, indexContent, slug) {
+  const zipFiles = {};
+
+  // Add index.md
+  zipFiles[`${slug}/index.md`] = new TextEncoder().encode(indexContent);
+
+  // Fetch and add each image
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
+    const filename = filenames[i];
+    try {
+      let bytes;
+      if (img.src.startsWith('data:')) {
+        const b64 = img.src.split(',')[1];
+        bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      } else {
+        const resp = await fetch(img.src);
+        if (!resp.ok) continue;
+        bytes = new Uint8Array(await resp.arrayBuffer());
+      }
+      zipFiles[`${slug}/${filename}`] = bytes;
+    } catch {
+      continue; // skip individual failures, don't abort
+    }
+  }
+
+  // Build zip synchronously (level 0 = store, no compression for binary images)
+  const zipped = fflate.zipSync(zipFiles, { level: 0 });
+
+  // Convert to base64 data URL (URL.createObjectURL unavailable in MV3 service workers)
+  let binary = '';
+  zipped.forEach(b => binary += String.fromCharCode(b));
+  return 'data:application/zip;base64,' + btoa(binary);
+}
+
+// ---------------------------------------------------------------------------
 // Archive execution
 // ---------------------------------------------------------------------------
 
@@ -165,8 +209,8 @@ async function archivePayload(payload, opts) {
   const domain = rule.domain || new URL(url).hostname;
   const capturedAt = new Date().toISOString();
 
-  // Dedup check
-  if (!opts.forceRearchive && rule.trackVisits && await isVisited(url)) {
+  // Dedup check — skip if already visited, unless versionOnChange is enabled
+  if (!opts.forceRearchive && rule.trackVisits && !rule.versionOnChange && await isVisited(url)) {
     return { skipped: true, reason: 'already-archived' };
   }
 
@@ -192,43 +236,60 @@ async function archivePayload(payload, opts) {
     await setStoredHash(domain, slug, currentHash);
   }
 
-  const downloads = [];
-
-  // Download images
-  for (let i = 0; i < (images || []).length; i++) {
-    const img = images[i];
-    const filename = filenames[i];
-    const path = imagePath(domain, slug, filename);
-
-    if (img.src.startsWith('data:')) {
-      // data: URL — convert to blob and download
-      downloads.push(downloadDataUrl(img.src, path));
-    } else {
-      downloads.push(new Promise((resolve, reject) => {
-        chrome.downloads.download({ url: img.src, filename: path, conflictAction: 'overwrite' }, id => {
-          if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-          else resolve(id);
-        });
-      }));
-    }
-  }
-
-  // Download index.md
-  // URL.createObjectURL is unavailable in MV3 service workers; use a base64 data URL instead.
-  const mdBytes = new TextEncoder().encode(indexContent);
-  let mdBinary = '';
-  mdBytes.forEach(b => mdBinary += String.fromCharCode(b));
-  const mdUrl = 'data:text/markdown;base64,' + btoa(mdBinary);
-  const mdPath = indexPath(domain, slug, version);
-
-  downloads.push(new Promise((resolve, reject) => {
-    chrome.downloads.download({ url: mdUrl, filename: mdPath, conflictAction: 'overwrite' }, id => {
-      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else resolve(id);
+  // Download — zip bundle or individual files
+  let fileCount;
+  if (payload.useZip && typeof fflate !== 'undefined') {
+    const zipUrl = await archiveAsZip(images || [], filenames, indexContent, slug);
+    await new Promise((resolve, reject) => {
+      chrome.downloads.download({
+        url: zipUrl,
+        filename: `${BASE_DIR}/${domain}/${slug}.zip`,
+        conflictAction: 'overwrite',
+      }, id => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else resolve(id);
+      });
     });
-  }));
+    fileCount = 1; // single zip
+  } else {
+    const downloads = [];
 
-  await Promise.all(downloads);
+    // Download images
+    for (let i = 0; i < (images || []).length; i++) {
+      const img = images[i];
+      const filename = filenames[i];
+      const path = imagePath(domain, slug, filename);
+
+      if (img.src.startsWith('data:')) {
+        downloads.push(downloadDataUrl(img.src, path));
+      } else {
+        downloads.push(new Promise((resolve, reject) => {
+          chrome.downloads.download({ url: img.src, filename: path, conflictAction: 'overwrite' }, id => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else resolve(id);
+          });
+        }));
+      }
+    }
+
+    // Download index.md
+    // URL.createObjectURL is unavailable in MV3 service workers; use a base64 data URL instead.
+    const mdBytes = new TextEncoder().encode(indexContent);
+    let mdBinary = '';
+    mdBytes.forEach(b => mdBinary += String.fromCharCode(b));
+    const mdUrl = 'data:text/markdown;base64,' + btoa(mdBinary);
+    const mdPath = indexPath(domain, slug, version);
+
+    downloads.push(new Promise((resolve, reject) => {
+      chrome.downloads.download({ url: mdUrl, filename: mdPath, conflictAction: 'overwrite' }, id => {
+        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+        else resolve(id);
+      });
+    }));
+
+    await Promise.all(downloads);
+    fileCount = downloads.length;
+  }
 
   // Mark as visited
   if (rule.trackVisits) await markVisited(url);
@@ -236,7 +297,7 @@ async function archivePayload(payload, opts) {
   // Clear badge if set
   await clearBadge();
 
-  return { ok: true, fileCount: downloads.length };
+  return { ok: true, fileCount, isZip: !!payload.useZip };
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +345,23 @@ async function isAutoModeEnabled() {
   return data[AUTO_MODE_KEY] === true;
 }
 
+/**
+ * Retry wrapper for content-script messaging.
+ * Retries once after 1500 ms to handle the document_idle race condition
+ * where tabs.onUpdated fires at 'complete' before the content script is ready.
+ */
+async function tryExtract(tabId) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await chrome.tabs.sendMessage(tabId, { type: 'EXTRACT' });
+      if (resp) return resp;
+    } catch {
+      if (attempt === 0) await new Promise(r => setTimeout(r, 1500));
+    }
+  }
+  return null;
+}
+
 async function checkAutoArchive(url, tabId) {
   if (!await isAutoModeEnabled()) return;
 
@@ -294,18 +372,15 @@ async function checkAutoArchive(url, tabId) {
   // Skip if already visited (and not versionOnChange)
   if (rule.trackVisits && !rule.versionOnChange && await isVisited(url)) return;
 
-  // Ask the content script to extract
-  let response;
-  try {
-    response = await chrome.tabs.sendMessage(tabId, { type: 'EXTRACT' });
-  } catch {
-    return; // content script not ready (e.g. non-matched tab)
-  }
-
+  // Ask the content script to extract (with retry for race condition)
+  const response = await tryExtract(tabId);
   if (!response || response.error || !response.payload) return;
 
-  // Store pending payload in session storage; set badge
-  await chrome.storage.session.set({ [PENDING_KEY]: response.payload });
+  // Store pending payload in tab-scoped session storage; set badge
+  const data = await chrome.storage.session.get(PENDING_MAP_KEY);
+  const map = data[PENDING_MAP_KEY] || {};
+  map[tabId] = response.payload;
+  await chrome.storage.session.set({ [PENDING_MAP_KEY]: map });
   await setBadge(tabId);
 }
 
@@ -323,6 +398,16 @@ chrome.webNavigation.onHistoryStateUpdated.addListener((details) => {
   }
 });
 
+// Clean up session storage when a tab closes
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  const data = await chrome.storage.session.get(PENDING_MAP_KEY);
+  const map = data[PENDING_MAP_KEY] || {};
+  if (map[tabId]) {
+    delete map[tabId];
+    await chrome.storage.session.set({ [PENDING_MAP_KEY]: map });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Message routing
 // ---------------------------------------------------------------------------
@@ -336,15 +421,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'GET_PENDING') {
-    // Popup asks for any pending auto-mode payload
-    chrome.storage.session.get(PENDING_KEY).then(data => {
-      sendResponse({ payload: data[PENDING_KEY] || null });
+    // Popup asks for its tab's pending auto-mode payload
+    chrome.storage.session.get(PENDING_MAP_KEY).then(data => {
+      const map = data[PENDING_MAP_KEY] || {};
+      const payload = msg.tabId ? (map[msg.tabId] ?? null)
+                                : (Object.values(map)[0] ?? null);
+      sendResponse({ payload });
     });
     return true;
   }
 
   if (msg.type === 'CLEAR_PENDING') {
-    chrome.storage.session.remove(PENDING_KEY).then(() => sendResponse({ ok: true }));
+    chrome.storage.session.get(PENDING_MAP_KEY).then(async data => {
+      const map = data[PENDING_MAP_KEY] || {};
+      if (msg.tabId) delete map[msg.tabId];
+      await chrome.storage.session.set({ [PENDING_MAP_KEY]: map });
+      sendResponse({ ok: true });
+    });
     return true;
   }
 

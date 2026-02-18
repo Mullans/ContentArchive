@@ -28,6 +28,7 @@ const metaRow     = document.getElementById('meta-row');
 const btnArchive  = document.getElementById('btn-archive');
 const btnCancel   = document.getElementById('btn-cancel');
 const btnForce    = document.getElementById('btn-force');
+const zipToggle   = document.getElementById('zip-toggle');
 const optionsLink = document.getElementById('options-link');
 
 // ---------------------------------------------------------------------------
@@ -53,24 +54,29 @@ async function init() {
   btnArchive.addEventListener('click', () => doArchive(false));
   btnForce.addEventListener('click', () => doArchive(true));
 
-  // Check for pending auto-mode payload first
-  const pendingResp = await chrome.runtime.sendMessage({ type: 'GET_PENDING' });
-  if (pendingResp?.payload) {
-    await chrome.runtime.sendMessage({ type: 'CLEAR_PENDING' });
-    await showReview(pendingResp.payload);
-    return;
-  }
+  // Restore and persist zip preference (popup-local, not extension storage)
+  zipToggle.checked = localStorage.getItem('useZip') === '1';
+  zipToggle.addEventListener('change', e => localStorage.setItem('useZip', e.target.checked ? '1' : '0'));
 
-  // Manual mode: extract from active tab
-  setStatus('Extracting…');
+  // Get active tab first (needed for tab-scoped pending lookup and manual extract)
   let tab;
   try {
     [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   } catch (err) {
     return setStatus(`Error: ${err.message}`, 'error');
   }
-
   if (!tab?.id) return setStatus('No active tab found.', 'error');
+
+  // Check for pending auto-mode payload for this tab
+  const pendingResp = await chrome.runtime.sendMessage({ type: 'GET_PENDING', tabId: tab.id });
+  if (pendingResp?.payload) {
+    await chrome.runtime.sendMessage({ type: 'CLEAR_PENDING', tabId: tab.id });
+    await showReview(pendingResp.payload);
+    return;
+  }
+
+  // Manual mode: extract from active tab
+  setStatus('Extracting…');
 
   let response;
   try {
@@ -196,6 +202,7 @@ async function doArchive(force) {
   // Apply user edits
   const payload = { ...currentPayload };
   payload.title = titleInput.value.trim() || payload.title;
+  payload.useZip = zipToggle.checked;
 
   // Filter images to only selected
   if (payload.images) {
@@ -223,7 +230,10 @@ async function doArchive(force) {
     return setStatus('Already archived. Use "Re-archive" to overwrite.', 'error');
   }
 
-  setStatus(`Archived! (${response?.fileCount ?? '?'} files)`, 'success');
+  const msg = response?.isZip
+    ? 'Archived! (1 zip file)'
+    : `Archived! (${response?.fileCount ?? '?'} files)`;
+  setStatus(msg, 'success');
   setTimeout(() => window.close(), 1800);
 }
 
