@@ -13,16 +13,24 @@
 const BUILTIN_RULES = [
   {
     id: 'arenascan-comic',
-    label: 'ArenaScan – Manga',
+    label: 'ArenaScan - Manga',
     enabled: true,
     domain: 'arenascan.com',
     // Glob matched against the full URL (see matchesGlob)
     urlPattern: '*://arenascan.com/*',
     type: 'comic',
 
-    imageSelector: '.imgu img',
+    imageSelector: '#readerarea img.ts-main-image',
     contentSelector: null,
     excludeSelectors: [],
+    excludeImageDomains: [
+      'doubleclick.net',
+      'googlesyndication.com',
+      'google-analytics.com',
+      'amazon-adsystem.com',
+      'moatads.com',
+      'adsrvr.org',
+    ],
 
     titleStrategy: ['h1', 'og:title', 'document.title'],
     titleOverride: null,
@@ -37,7 +45,7 @@ const BUILTIN_RULES = [
   },
   {
     id: 'scribblehub-chapter',
-    label: 'ScribbleHub – Chapter',
+    label: 'ScribbleHub - Chapter',
     enabled: true,
     domain: 'scribblehub.com',
     urlPattern: '*://*.scribblehub.com/read/*/chapter/*/',
@@ -71,7 +79,7 @@ const BUILTIN_RULES = [
 function globToRegExp(pattern) {
   const escaped = pattern
     .replace(/[.+^${}()|[\]\\]/g, '\\$&') // escape regex specials except *
-    .replace(/\\\*/g, '.*'); // * → .*
+    .replace(/\*/g, '.*'); // * → .*
   return new RegExp('^' + escaped + '$', 'i');
 }
 

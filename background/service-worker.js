@@ -214,13 +214,15 @@ async function archivePayload(payload, opts) {
   }
 
   // Download index.md
-  const mdBlob = new Blob([indexContent], { type: 'text/markdown' });
-  const mdUrl = URL.createObjectURL(mdBlob);
+  // URL.createObjectURL is unavailable in MV3 service workers; use a base64 data URL instead.
+  const mdBytes = new TextEncoder().encode(indexContent);
+  let mdBinary = '';
+  mdBytes.forEach(b => mdBinary += String.fromCharCode(b));
+  const mdUrl = 'data:text/markdown;base64,' + btoa(mdBinary);
   const mdPath = indexPath(domain, slug, version);
 
   downloads.push(new Promise((resolve, reject) => {
     chrome.downloads.download({ url: mdUrl, filename: mdPath, conflictAction: 'overwrite' }, id => {
-      URL.revokeObjectURL(mdUrl);
       if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
       else resolve(id);
     });

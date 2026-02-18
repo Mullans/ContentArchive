@@ -103,10 +103,14 @@ async function showReview(payload) {
   // Title
   titleInput.value = payload.title || '';
 
-  // Meta row
+  // Meta row — always show image count so 0 is visible as a diagnostic signal
   const parts = [];
-  if (payload.images?.length) parts.push(`${payload.images.length} image${payload.images.length !== 1 ? 's' : ''}`);
-  if (payload.textHtml) parts.push('text');
+  const imageCount = payload.images?.length ?? 0;
+  parts.push(`${imageCount} image${imageCount !== 1 ? 's' : ''}`);
+  if (payload.textHtml) {
+    const wordCount = payload.textHtml.replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
+    parts.push(`${wordCount.toLocaleString()} words`);
+  }
   parts.push(payload.ruleId || '');
   metaRow.innerHTML = parts.map(p => `<span>${p}</span>`).join(' · ');
 

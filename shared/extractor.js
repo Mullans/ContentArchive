@@ -13,13 +13,19 @@
 
 /**
  * Resolve the best available image URL from an <img> element.
- * Priority: currentSrc → src → dataset.src → dataset.lazySrc → dataset.original
- * Returns null for placeholder data: URIs and SVG blanks.
+ * Checks data-* attributes BEFORE img.src so that lazy-load stubs don't
+ * shadow the real URL stored in data-src / data-lazy / etc.
+ * Returns null for placeholder data: URIs, empty sources, and page-URL echoes.
  */
 function resolveImageSrc(img) {
   const PLACEHOLDER_PATTERNS = [
-    /^data:image\/(?:png|svg\+xml|gif)/i, // common blank/spinner placeholders
-    /^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE/, // 1×1 transparent PNG
+    // 1×1 transparent PNG (the canonical lazy-load placeholder)
+    /^data:image\/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAE/,
+    // 1×1 transparent GIF
+    /^data:image\/gif;base64,R0lGODlhAQABAIAAAAAAAP\/\/\/yH5BAEAAAAALAAAAAABAAEAAAIBRAA7/,
+    // Any data URL whose base64 payload is suspiciously tiny (< 200 chars ≈ < 150 bytes)
+    // Real images are never this small; blank SVG spinners often are.
+    /^data:[^,]+,(?:[A-Za-z0-9+/]{0,200}={0,2})$/,
   ];
 
   function isPlaceholder(src) {
@@ -27,19 +33,46 @@ function resolveImageSrc(img) {
     return PLACEHOLDER_PATTERNS.some(re => re.test(src));
   }
 
+  // Note: img.getAttribute('src') is used instead of img.src (the property) to
+  // avoid the browser quirk where an empty src="" attribute makes img.src echo
+  // the current page URL — which would pass the placeholder check and be returned
+  // as a false image URL.
   const candidates = [
-    img.currentSrc,
-    img.src,
+    // Data attributes first: lazy loaders store the real URL here from the start,
+    // even before the element scrolls into view.
     img.dataset?.src,
     img.dataset?.lazySrc,
+    img.dataset?.lazy,
+    img.dataset?.img,
     img.dataset?.original,
     img.dataset?.srcset?.split(',')[0]?.trim()?.split(' ')[0],
+    // Generic fallback: first data-* attribute whose value is an http URL
+    Object.values(img.dataset || {}).find(v => v?.startsWith('http')),
+    // Browser-resolved sources last (only populated after the lazy loader fires).
+    // Use img.src (property) rather than getAttribute to get the absolute URL,
+    // but guard against the browser quirk where src="" echoes the page URL.
+    img.currentSrc || null,
+    (img.src && img.src !== (typeof location !== 'undefined' ? location.href : '')) ? img.src : null,
   ];
 
   for (const src of candidates) {
     if (src && !isPlaceholder(src)) return src;
   }
   return null;
+}
+
+/**
+ * Return true if `src` belongs to an excluded domain.
+ * Only HTTP/HTTPS URLs are checked; data: URLs pass through unconditionally.
+ */
+function isDomainExcluded(src, excludeList) {
+  if (!excludeList?.length) return false;
+  try {
+    const { hostname } = new URL(src);
+    return excludeList.some(d => hostname === d || hostname.endsWith('.' + d));
+  } catch {
+    return false; // data: URLs or malformed srcs are never excluded here
+  }
 }
 
 /**
@@ -68,7 +101,7 @@ function extractImages(rule, root) {
         src = resolveImageSrc(el);
       }
 
-      if (src && !seen.has(src)) {
+      if (src && !seen.has(src) && !isDomainExcluded(src, rule.excludeImageDomains)) {
         seen.add(src);
         results.push({ src, alt: el.alt || '' });
       }
@@ -81,7 +114,7 @@ function extractImages(rule, root) {
         const shadowCandidates = el.shadowRoot.querySelectorAll(rule.imageSelector);
         for (const img of shadowCandidates) {
           const src = img.tagName === 'IMG' ? resolveImageSrc(img) : null;
-          if (src && !seen.has(src)) {
+          if (src && !seen.has(src) && !isDomainExcluded(src, rule.excludeImageDomains)) {
             seen.add(src);
             results.push({ src, alt: img.alt || '' });
           }
@@ -170,6 +203,90 @@ function waitForContent(rule, timeoutMs, doc) {
 }
 
 // ---------------------------------------------------------------------------
+// Lazy-load trigger
+// ---------------------------------------------------------------------------
+
+/**
+ * Find the nearest scrollable ancestor of an element (excluding body/html).
+ * Returns null if no intermediate scrollable container is found.
+ * @param {Element} el
+ * @returns {Element|null}
+ */
+function findScrollableContainer(el) {
+  let parent = el.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const oy = getComputedStyle(parent).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && parent.scrollHeight > parent.clientHeight) {
+      return parent;
+    }
+    parent = parent.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Scroll from top to bottom of the page — and of any custom scrollable
+ * container holding the target images — in viewport-height steps so that
+ * IntersectionObserver and scroll-event lazy loaders fire for every image.
+ * Restores original scroll positions when done.
+ *
+ * Many comic readers use a custom-scroll container (overflow-y: scroll on a
+ * <div>) rather than the window.  window.scrollTo() has no effect on those
+ * loaders, so passing imageSelector lets this function find and scroll the
+ * right container as well.
+ *
+ * @param {string} [imageSelector]  CSS selector for the images being extracted
+ * @param {number} [stepDelay=120]  ms pause between each scroll step
+ * @returns {Promise<void>}
+ */
+async function triggerLazyLoad(imageSelector, stepDelay) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  stepDelay = stepDelay == null ? 120 : stepDelay;
+
+  // Detect a custom scrollable container
+  let container = null;
+  if (imageSelector) {
+    const firstImg = document.querySelector(imageSelector);
+    if (firstImg) container = findScrollableContainer(firstImg);
+  }
+
+  const viewH = window.innerHeight || 800;
+
+  // --- Scroll window ---
+  const savedWindowY = window.scrollY;
+  const windowTotalH = Math.max(
+    document.documentElement.scrollHeight,
+    document.body ? document.body.scrollHeight : 0
+  );
+
+  for (let y = 0; y <= windowTotalH; y += viewH) {
+    window.scrollTo(0, y);
+    await new Promise(r => setTimeout(r, stepDelay));
+  }
+  window.scrollTo(0, windowTotalH);
+  await new Promise(r => setTimeout(r, stepDelay));
+
+  // --- Scroll custom container independently (covers fixed-height readers) ---
+  if (container) {
+    container.scrollTop = 0;
+    await new Promise(r => setTimeout(r, stepDelay));
+    const containerH = container.clientHeight || viewH;
+    for (let y = 0; y <= container.scrollHeight; y += containerH) {
+      container.scrollTop = y;
+      await new Promise(r => setTimeout(r, stepDelay));
+    }
+    container.scrollTop = container.scrollHeight;
+    await new Promise(r => setTimeout(r, stepDelay));
+    container.scrollTop = 0;
+    await new Promise(r => setTimeout(r, stepDelay));
+  }
+
+  // --- Restore window position ---
+  window.scrollTo(0, savedWindowY);
+  await new Promise(r => setTimeout(r, stepDelay));
+}
+
+// ---------------------------------------------------------------------------
 // Blob/ArrayBuffer transfer helper (for auth-gated images)
 // ---------------------------------------------------------------------------
 
@@ -227,6 +344,7 @@ if (typeof module !== 'undefined' && module.exports) {
     extractImages,
     extractText,
     waitForContent,
+    triggerLazyLoad,
     fetchAsBuffer,
     extractContent,
   };

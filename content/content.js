@@ -75,6 +75,14 @@ async function handleExtract(msg) {
   // Wait for the content element to appear (lazy/SPA pages)
   await waitForContent(rule, msg.timeoutMs || 5000);
 
+  // For comic pages, scroll top-to-bottom so IntersectionObserver / scroll-based
+  // lazy loaders fire for every image before we read img.src.
+  // Pass the imageSelector so triggerLazyLoad can also scroll any custom
+  // scrollable container the reader uses (not all readers scroll via window).
+  if (rule.type === 'comic') {
+    await triggerLazyLoad(rule.imageSelector);
+  }
+
   // Extract title
   const title = extractTitle(rule);
 
