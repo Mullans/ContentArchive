@@ -219,7 +219,8 @@ async function downloadQueueItem(id, asZip, btn) {
     return;
   }
 
-  const updated = queue.filter(i => i.id !== id);
+  const latest = await chrome.storage.local.get(ARCHIVE_QUEUE_KEY);
+  const updated = removeQueueItemsById(latest[ARCHIVE_QUEUE_KEY] || [], [id]);
   await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: updated });
   await chrome.action.setBadgeText({ text: updated.length > 0 ? String(updated.length) : '' });
 }
@@ -272,8 +273,11 @@ async function downloadAll() {
     return;
   }
 
-  await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: [] });
-  await chrome.action.setBadgeText({ text: '' });
+  const processedIds = items.map((item) => item.id);
+  const latest = await chrome.storage.local.get(ARCHIVE_QUEUE_KEY);
+  const updated = removeQueueItemsById(latest[ARCHIVE_QUEUE_KEY] || [], processedIds);
+  await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: updated });
+  await chrome.action.setBadgeText({ text: updated.length > 0 ? String(updated.length) : '' });
 
   btn.disabled = false;
   btn.textContent = 'Download All (One Zip)';
@@ -446,8 +450,8 @@ function renderRules(rules) {
       renderRules(editableRules);
     })));
     fields.appendChild(makeField('Domain', makeTextInput(rule.domain, (v) => {
-      editableRules[index].domain = v.toLowerCase();
-      if (!editableRules[index].urlPattern) editableRules[index].urlPattern = `*://${v.toLowerCase()}/*`;
+      const prevDomain = editableRules[index].domain;
+      maybeUpdateUrlPatternOnDomainEdit(editableRules[index], prevDomain, v);
     })));
     fields.appendChild(makeField('ID', makeTextInput(rule.id, (v) => {
       editableRules[index].id = v;
@@ -686,6 +690,36 @@ function moveRule(index, delta) {
   renderRules(editableRules);
 }
 
+function normalizeDomain(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function defaultUrlPatternForDomain(domain) {
+  const host = normalizeDomain(domain);
+  return host ? `*://${host}/*` : '';
+}
+
+function maybeUpdateUrlPatternOnDomainEdit(rule, previousDomain, nextDomain) {
+  const prevHost = normalizeDomain(previousDomain);
+  const nextHost = normalizeDomain(nextDomain);
+
+  rule.domain = nextHost;
+
+  const currentPattern = String(rule.urlPattern || '').trim();
+  const previousDefault = defaultUrlPatternForDomain(prevHost);
+  const shouldAutoUpdate = !currentPattern || currentPattern === previousDefault;
+  if (shouldAutoUpdate) {
+    rule.urlPattern = defaultUrlPatternForDomain(nextHost);
+  }
+}
+
+function removeQueueItemsById(queue, ids) {
+  const list = Array.isArray(queue) ? queue : [];
+  const idSet = new Set((Array.isArray(ids) ? ids : []).map((id) => String(id)));
+  if (idSet.size === 0) return list.slice();
+  return list.filter((item) => !idSet.has(String(item?.id || '')));
+}
+
 function buildDuplicateRuleId(rules, sourceId) {
   const taken = new Set((rules || []).map((rule) => String(rule?.id || '')));
   const base = String(sourceId || 'rule').trim() || 'rule';
@@ -876,5 +910,9 @@ if (typeof module !== 'undefined' && module.exports) {
     applyFocusRequestToExpandedSet,
     buildDuplicateRuleId,
     duplicateRuleInList,
+    normalizeDomain,
+    defaultUrlPatternForDomain,
+    maybeUpdateUrlPatternOnDomainEdit,
+    removeQueueItemsById,
   };
 }

@@ -59,7 +59,7 @@ function loadOptionsHelpers() {
   };
 
   vm.runInNewContext(
-    `${source}\nmodule.exports = { createExpandedRuleIds, getRuleUiKey, toggleRuleExpanded, buildRuleViewModels, applyFocusRequestToExpandedSet, buildDuplicateRuleId, duplicateRuleInList };`,
+    `${source}\nmodule.exports = { createExpandedRuleIds, getRuleUiKey, toggleRuleExpanded, buildRuleViewModels, applyFocusRequestToExpandedSet, buildDuplicateRuleId, duplicateRuleInList, normalizeDomain, defaultUrlPatternForDomain, maybeUpdateUrlPatternOnDomainEdit, removeQueueItemsById };`,
     context,
     { filename: 'options.js' }
   );
@@ -190,4 +190,55 @@ test('duplicateRuleInList deep-copies nested settings', () => {
 
   assert.deepEqual(rules[0].imageStrategy.includeSelectors, ['#reader img']);
   assert.equal(rules[0].numberingStrategy.regex, '(\\d+)');
+});
+
+test('maybeUpdateUrlPatternOnDomainEdit syncs generated default pattern', () => {
+  const { maybeUpdateUrlPatternOnDomainEdit } = loadOptionsHelpers();
+  const rule = {
+    domain: 'old.example',
+    urlPattern: '*://old.example/*',
+  };
+
+  maybeUpdateUrlPatternOnDomainEdit(rule, rule.domain, ' New.Example ');
+
+  assert.equal(rule.domain, 'new.example');
+  assert.equal(rule.urlPattern, '*://new.example/*');
+});
+
+test('maybeUpdateUrlPatternOnDomainEdit preserves custom pattern', () => {
+  const { maybeUpdateUrlPatternOnDomainEdit } = loadOptionsHelpers();
+  const rule = {
+    domain: 'old.example',
+    urlPattern: '*://old.example/chapter/*',
+  };
+
+  maybeUpdateUrlPatternOnDomainEdit(rule, rule.domain, 'new.example');
+
+  assert.equal(rule.domain, 'new.example');
+  assert.equal(rule.urlPattern, '*://old.example/chapter/*');
+});
+
+test('removeQueueItemsById removes only processed ids', () => {
+  const { removeQueueItemsById } = loadOptionsHelpers();
+  const queue = [
+    { id: 'a', title: 'A' },
+    { id: 'b', title: 'B' },
+    { id: 'c', title: 'C' },
+  ];
+
+  const updated = removeQueueItemsById(queue, ['a', 'c']);
+  assert.deepEqual(updated.map((item) => item.id), ['b']);
+});
+
+test('removeQueueItemsById preserves newly added unrelated items', () => {
+  const { removeQueueItemsById } = loadOptionsHelpers();
+  const latestQueue = [
+    { id: 'old-1' },
+    { id: 'new-1' },
+    { id: 'old-2' },
+    { id: 'new-2' },
+  ];
+
+  const updated = removeQueueItemsById(latestQueue, ['old-1', 'old-2']);
+  assert.deepEqual(updated.map((item) => item.id), ['new-1', 'new-2']);
 });
