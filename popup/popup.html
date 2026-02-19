@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ContentArchive</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600&family=Syne:wght@700&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600&family=Syne:wght@700&display=swap"
+    rel="stylesheet">
   <style>
     :root {
       --bg: #070b12;
@@ -24,7 +27,11 @@
       --mono: 'JetBrains Mono', monospace;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
     body {
       font-family: 'Outfit', system-ui, sans-serif;
@@ -37,9 +44,18 @@
       overflow-y: auto;
     }
 
-    ::-webkit-scrollbar { width: 3px; }
-    ::-webkit-scrollbar-track { background: transparent; }
-    ::-webkit-scrollbar-thumb { background: var(--border-med); border-radius: 2px; }
+    ::-webkit-scrollbar {
+      width: 3px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: var(--border-med);
+      border-radius: 2px;
+    }
 
     /* ─── Header ─────────────────────────────────── */
     header {
@@ -55,7 +71,9 @@
     header::after {
       content: '';
       position: absolute;
-      left: 0; right: 0; bottom: -1px;
+      left: 0;
+      right: 0;
+      bottom: -1px;
       height: 1px;
       background: linear-gradient(90deg, var(--accent) 0%, transparent 60%);
       opacity: 0.5;
@@ -129,8 +147,13 @@
       border-bottom: 1px solid var(--border);
     }
 
-    #status-bar.error { color: var(--accent); }
-    #status-bar.success { color: var(--success); }
+    #status-bar.error {
+      color: var(--accent);
+    }
+
+    #status-bar.success {
+      color: var(--success);
+    }
 
     /* ─── Idle actions ────────────────────────────── */
     #idle-actions {
@@ -166,7 +189,10 @@
       box-shadow: 0 1px 4px var(--accent-alpha);
     }
 
-    #btn-scan:disabled { opacity: 0.35; cursor: default; }
+    #btn-scan:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
 
     #btn-create-rule {
       background: var(--surface-2);
@@ -190,12 +216,20 @@
       background: #16253e;
     }
 
-    #btn-create-rule:disabled { opacity: 0.35; cursor: default; }
+    #btn-create-rule:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
 
     /* ─── Review panel ────────────────────────────── */
-    #review-panel { display: none; padding: 12px 14px; }
+    #review-panel {
+      display: none;
+      padding: 12px 14px;
+    }
 
-    .field-row { margin-bottom: 10px; }
+    .field-row {
+      margin-bottom: 10px;
+    }
 
     label {
       display: block;
@@ -248,7 +282,9 @@
       transition: transform 0.12s;
     }
 
-    .img-thumb:hover { transform: scale(1.04); }
+    .img-thumb:hover {
+      transform: scale(1.04);
+    }
 
     .img-thumb img {
       width: 100%;
@@ -257,8 +293,13 @@
       display: block;
     }
 
-    .img-thumb.deselected { opacity: 0.22; }
-    .img-thumb.deselected:hover { opacity: 0.4; }
+    .img-thumb.deselected {
+      opacity: 0.22;
+    }
+
+    .img-thumb.deselected:hover {
+      opacity: 0.4;
+    }
 
     .img-thumb .check-overlay {
       position: absolute;
@@ -276,7 +317,9 @@
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
     }
 
-    .img-thumb.deselected .check-overlay { display: none; }
+    .img-thumb.deselected .check-overlay {
+      display: none;
+    }
 
     /* Text preview */
     #text-preview {
@@ -335,8 +378,14 @@
       letter-spacing: 0.2px;
     }
 
-    button:hover { opacity: 0.88; }
-    button:disabled { opacity: 0.35; cursor: default; }
+    button:hover {
+      opacity: 0.88;
+    }
+
+    button:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
 
     #btn-archive {
       background: var(--accent);
@@ -354,7 +403,10 @@
       border: 1px solid var(--border-med);
     }
 
-    #btn-cancel:hover { color: var(--text); background: #16253e; }
+    #btn-cancel:hover {
+      color: var(--text);
+      background: #16253e;
+    }
 
     #btn-force {
       display: none;
@@ -366,7 +418,9 @@
       font-size: 11px;
     }
 
-    #btn-force:hover { background: rgba(245, 166, 35, 0.15); }
+    #btn-force:hover {
+      background: rgba(245, 166, 35, 0.15);
+    }
 
     /* Meta row */
     .meta-row {
@@ -378,7 +432,10 @@
       font-family: var(--mono);
     }
 
-    .meta-row span { font-weight: 500; color: var(--text-2); }
+    .meta-row span {
+      font-weight: 500;
+      color: var(--text-2);
+    }
 
     /* Auto toggle */
     #auto-label {
@@ -415,13 +472,14 @@
     }
   </style>
 </head>
+
 <body>
   <header>
     <div class="header-brand">
       <div class="brand-mark">CA</div>
       <h1>Content<em>Archive</em></h1>
     </div>
-    <a href="#" id="options-link">Settings</a>
+    <a href="#" id="options-link">Queue/Settings</a>
   </header>
 
   <div id="status-bar">Ready.</div>
@@ -467,4 +525,5 @@
   <script src="/shared/markdown.js"></script>
   <script src="/popup/popup.js"></script>
 </body>
+
 </html>
