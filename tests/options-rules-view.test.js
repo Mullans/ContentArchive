@@ -59,7 +59,7 @@ function loadOptionsHelpers() {
   };
 
   vm.runInNewContext(
-    `${source}\nmodule.exports = { createExpandedRuleIds, getRuleUiKey, toggleRuleExpanded, buildRuleViewModels, applyFocusRequestToExpandedSet };`,
+    `${source}\nmodule.exports = { createExpandedRuleIds, getRuleUiKey, toggleRuleExpanded, buildRuleViewModels, applyFocusRequestToExpandedSet, buildDuplicateRuleId, duplicateRuleInList };`,
     context,
     { filename: 'options.js' }
   );
@@ -139,4 +139,55 @@ test('applyFocusRequestToExpandedSet is a no-op for unknown rule ids', () => {
 
   assert.equal(handled, false);
   assert.deepEqual(view.map(v => v.advancedVisible), [false, false]);
+});
+
+test('buildDuplicateRuleId adds copy suffix and increments on collisions', () => {
+  const { buildDuplicateRuleId } = loadOptionsHelpers();
+  const rules = [
+    { id: 'alpha' },
+    { id: 'alpha-copy' },
+    { id: 'alpha-copy-2' },
+  ];
+
+  assert.equal(buildDuplicateRuleId(rules, 'alpha'), 'alpha-copy-3');
+});
+
+test('duplicateRuleInList inserts duplicate immediately after source', () => {
+  const { duplicateRuleInList } = loadOptionsHelpers();
+  const rules = [
+    { id: 'first', label: 'First' },
+    { id: 'second', label: 'Second' },
+    { id: 'third', label: 'Third' },
+  ];
+
+  const duplicated = duplicateRuleInList(rules, 1);
+
+  assert.deepEqual(duplicated.map((r) => r.id), ['first', 'second', 'second-copy', 'third']);
+  assert.equal(duplicated[2].label, 'Second (Copy)');
+});
+
+test('duplicateRuleInList deep-copies nested settings', () => {
+  const { duplicateRuleInList } = loadOptionsHelpers();
+  const rules = [
+    {
+      id: 'comic-rule',
+      label: 'Comic Rule',
+      imageStrategy: {
+        includeSelectors: ['#reader img'],
+        excludeSelectors: ['.ad img'],
+      },
+      numberingStrategy: {
+        enabled: true,
+        source: 'title',
+        regex: '(\\d+)',
+      },
+    },
+  ];
+
+  const duplicated = duplicateRuleInList(rules, 0);
+  duplicated[1].imageStrategy.includeSelectors.push('.extra');
+  duplicated[1].numberingStrategy.regex = 'No\\.\\s*(\\d+)';
+
+  assert.deepEqual(rules[0].imageStrategy.includeSelectors, ['#reader img']);
+  assert.equal(rules[0].numberingStrategy.regex, '(\\d+)');
 });

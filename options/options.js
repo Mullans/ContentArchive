@@ -387,6 +387,10 @@ function renderRules(rules) {
     downBtn.textContent = '↓';
     downBtn.disabled = index === rules.length - 1;
     downBtn.addEventListener('click', () => moveRule(index, 1));
+    const dupBtn = document.createElement('button');
+    dupBtn.className = 'btn-small';
+    dupBtn.textContent = 'Duplicate';
+    dupBtn.addEventListener('click', () => duplicateRule(index));
     const delBtn = document.createElement('button');
     delBtn.className = 'btn-small';
     delBtn.textContent = 'Delete';
@@ -419,6 +423,7 @@ function renderRules(rules) {
 
     actions.appendChild(upBtn);
     actions.appendChild(downBtn);
+    actions.appendChild(dupBtn);
     actions.appendChild(delBtn);
     actions.appendChild(advBtn);
     actions.appendChild(enableLabel);
@@ -681,6 +686,37 @@ function moveRule(index, delta) {
   renderRules(editableRules);
 }
 
+function buildDuplicateRuleId(rules, sourceId) {
+  const taken = new Set((rules || []).map((rule) => String(rule?.id || '')));
+  const base = String(sourceId || 'rule').trim() || 'rule';
+  const first = `${base}-copy`;
+  if (!taken.has(first)) return first;
+
+  let n = 2;
+  while (taken.has(`${first}-${n}`)) n += 1;
+  return `${first}-${n}`;
+}
+
+function duplicateRuleInList(rules, index) {
+  const list = Array.isArray(rules) ? rules.slice() : [];
+  if (index < 0 || index >= list.length) return list;
+
+  const source = list[index] || {};
+  const copy = JSON.parse(JSON.stringify(source));
+  copy.id = buildDuplicateRuleId(list, source.id);
+
+  const sourceLabel = String(source.label || source.id || `Rule ${index + 1}`).trim() || `Rule ${index + 1}`;
+  copy.label = `${sourceLabel} (Copy)`;
+
+  list.splice(index + 1, 0, copy);
+  return list;
+}
+
+function duplicateRule(index) {
+  editableRules = duplicateRuleInList(editableRules, index);
+  renderRules(editableRules);
+}
+
 function removeRule(index) {
   const key = getRuleUiKey(editableRules[index], index);
   expandedRuleIds.delete(key);
@@ -838,5 +874,7 @@ if (typeof module !== 'undefined' && module.exports) {
     toggleRuleExpanded,
     buildRuleViewModels,
     applyFocusRequestToExpandedSet,
+    buildDuplicateRuleId,
+    duplicateRuleInList,
   };
 }
