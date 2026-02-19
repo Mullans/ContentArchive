@@ -1,6 +1,6 @@
 # ContentArchive
 
-A Chrome extension for saving web comics and web novel chapters to your local machine. It works from the live page — no server access or account required.
+A Chrome extension for saving web comics and web novel chapters to your local machine. It works from the live page, so it can archive whatever you can see.
 
 ---
 
@@ -33,14 +33,7 @@ Open **Settings → Archive Queue** at any time to review everything that was co
 
 The queue accumulates pages across your entire browsing session and persists across browser restarts. You don't need to deal with it after every page — just browse, then batch-process when you're ready.
 
-Each queued item shows the site domain, page title, and how long ago it was captured. Actions:
-
-| Button | What it does |
-|--------|-------------|
-| **Download** | Saves the item as individual files |
-| **Download Zip** | Saves the item as a single `.zip` archive |
-| **✕** | Removes it from the queue without downloading |
-| **Download All (One Zip)** | Packages the entire queue into one combined zip |
+Each queued item shows the site domain, page title, and how long ago it was captured. You can download the raw data or pack it all together as a zip (HIGHLY recommended for comics).
 
 ---
 
