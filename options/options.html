@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ContentArchive – Settings</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600&family=Syne:wght@700&display=swap" rel="stylesheet">
+  <link
+    href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600&family=Syne:wght@700&display=swap"
+    rel="stylesheet">
   <script src="/options/theme-init.js"></script>
   <style>
     :root {
@@ -46,7 +49,11 @@
       --dot-color: rgba(20, 50, 100, 0.05);
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
 
     body {
       font-family: 'Outfit', system-ui, sans-serif;
@@ -148,7 +155,7 @@
       padding: 11px 0;
     }
 
-    .toggle-row + .toggle-row {
+    .toggle-row+.toggle-row {
       border-top: 1px solid var(--border);
     }
 
@@ -181,8 +188,8 @@
       gap: 6px;
     }
 
-    .setting-field > span,
-    .setting-field > label > span {
+    .setting-field>span,
+    .setting-field>label>span {
       font-size: 12px;
       color: var(--text-2);
       font-weight: 500;
@@ -196,7 +203,9 @@
       flex-shrink: 0;
     }
 
-    .switch input { display: none; }
+    .switch input {
+      display: none;
+    }
 
     .switch-track {
       position: absolute;
@@ -208,7 +217,7 @@
       transition: background 0.22s, border-color 0.22s;
     }
 
-    .switch input:checked + .switch-track {
+    .switch input:checked+.switch-track {
       background: var(--accent);
       border-color: var(--accent);
     }
@@ -226,7 +235,9 @@
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
     }
 
-    .switch input:checked ~ .switch-thumb { transform: translateX(20px); }
+    .switch input:checked~.switch-thumb {
+      transform: translateX(20px);
+    }
 
     /* ─── Inputs ──────────────────────────────────── */
     input[type="number"],
@@ -252,7 +263,9 @@
       box-shadow: 0 0 0 2px rgba(233, 69, 96, 0.1);
     }
 
-    select { cursor: pointer; }
+    select {
+      cursor: pointer;
+    }
 
     /* ─── Queue items ─────────────────────────────── */
     .queue-item {
@@ -264,9 +277,14 @@
       gap: 10px;
     }
 
-    .queue-item:last-child { border-bottom: none; }
+    .queue-item:last-child {
+      border-bottom: none;
+    }
 
-    .queue-item-info { flex: 1; overflow: hidden; }
+    .queue-item-info {
+      flex: 1;
+      overflow: hidden;
+    }
 
     .queue-domain {
       font-size: 10.5px;
@@ -297,7 +315,9 @@
     }
 
     /* ─── Rules ───────────────────────────────────── */
-    #rules-list { list-style: none; }
+    #rules-list {
+      list-style: none;
+    }
 
     #rules-list li {
       display: block;
@@ -305,10 +325,17 @@
       border-bottom: none;
     }
 
-    #rules-list li:last-child { border-bottom: none; }
+    #rules-list li:last-child {
+      border-bottom: none;
+    }
 
-    .rule-info { flex: 1; }
-    .rule-label { font-weight: 600; }
+    .rule-info {
+      flex: 1;
+    }
+
+    .rule-label {
+      font-weight: 600;
+    }
 
     .rule-meta {
       font-size: 11px;
@@ -326,9 +353,15 @@
       transition: border-color 0.14s;
     }
 
-    .rule-card:hover { border-color: var(--border-bright); }
+    .rule-card:hover {
+      border-color: var(--border-bright);
+    }
 
-    .rule-header { display: flex; align-items: center; gap: 8px; }
+    .rule-header {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
     .rule-order {
       width: 22px;
@@ -345,9 +378,16 @@
       flex-shrink: 0;
     }
 
-    .rule-label-input { flex: 1; min-width: 160px; }
+    .rule-label-input {
+      flex: 1;
+      min-width: 160px;
+    }
 
-    .rule-actions { display: flex; gap: 4px; }
+    .rule-actions {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+    }
 
     .rule-simple-row {
       display: flex;
@@ -434,7 +474,9 @@
       gap: 8px;
     }
 
-    .history-item:last-child { border-bottom: none; }
+    .history-item:last-child {
+      border-bottom: none;
+    }
 
     .history-url {
       flex: 1;
@@ -448,7 +490,9 @@
       transition: color 0.14s;
     }
 
-    .history-url:hover { color: var(--text); }
+    .history-url:hover {
+      color: var(--text);
+    }
 
     /* ─── Small buttons ───────────────────────────── */
     .btn-small {
@@ -471,7 +515,10 @@
       color: var(--text);
     }
 
-    .btn-small:disabled { opacity: 0.4; cursor: default; }
+    .btn-small:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
 
     /* ─── Download button ─────────────────────────── */
     .btn-download {
@@ -486,7 +533,10 @@
       opacity: 0.85;
     }
 
-    .btn-download:disabled { opacity: 0.4; cursor: default; }
+    .btn-download:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
 
     /* ─── Primary / danger buttons ────────────────── */
     .btn-primary {
@@ -509,8 +559,14 @@
       transform: translateY(-1px);
     }
 
-    .btn-primary:active:not(:disabled) { transform: none; }
-    .btn-primary:disabled { opacity: 0.4; cursor: default; }
+    .btn-primary:active:not(:disabled) {
+      transform: none;
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
 
     .btn-danger {
       background: transparent;
@@ -540,7 +596,9 @@
       font-family: var(--mono);
     }
 
-    #save-status.visible { opacity: 1; }
+    #save-status.visible {
+      opacity: 1;
+    }
 
     /* ─── Empty state ─────────────────────────────── */
     .empty-state {
@@ -556,6 +614,32 @@
       display: flex;
       align-items: center;
       margin-top: 8px;
+    }
+
+    /* ─── Small switch variant (rule action row) ─── */
+    .switch-sm {
+      width: 32px;
+      height: 18px;
+    }
+
+    .switch-sm .switch-thumb {
+      top: 2px;
+      left: 2px;
+      width: 12px;
+      height: 12px;
+    }
+
+    .switch-sm input:checked~.switch-thumb {
+      transform: translateX(14px);
+    }
+
+    /* ─── Disabled rule card ──────────────────────── */
+    .rule-card--disabled {
+      opacity: 0.45;
+    }
+
+    .rule-card--disabled:hover {
+      opacity: 0.7;
     }
 
     /* ─── Theme toggle ───────────────────────────── */
@@ -582,17 +666,31 @@
       color: var(--text);
     }
 
-    .icon-moon { display: none; }
-    [data-theme="light"] .icon-sun  { display: none; }
-    [data-theme="light"] .icon-moon { display: block; }
+    .icon-moon {
+      display: none;
+    }
+
+    [data-theme="light"] .icon-sun {
+      display: none;
+    }
+
+    [data-theme="light"] .icon-moon {
+      display: block;
+    }
 
     /* ─── Responsive ──────────────────────────────── */
     @media (max-width: 900px) {
-      .rule-fields { grid-template-columns: 1fr; }
-      .page-wrapper { padding: 24px 16px 40px; }
+      .rule-fields {
+        grid-template-columns: 1fr;
+      }
+
+      .page-wrapper {
+        padding: 24px 16px 40px;
+      }
     }
   </style>
 </head>
+
 <body>
   <div class="page-wrapper">
 
@@ -604,11 +702,14 @@
       </div>
       <button id="btn-theme-toggle" class="theme-toggle" title="Switch to light mode">
         <svg class="icon-sun" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="8" cy="8" r="2.8" fill="currentColor"/>
-          <path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.27 1.27M11.33 11.33l1.27 1.27M3.4 12.6l1.27-1.27M11.33 4.67l1.27-1.27" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+          <circle cx="8" cy="8" r="2.8" fill="currentColor" />
+          <path
+            d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.27 1.27M11.33 11.33l1.27 1.27M3.4 12.6l1.27-1.27M11.33 4.67l1.27-1.27"
+            stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
         </svg>
-        <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6.5 6.5 0 1 0 7 7z" fill="currentColor"/>
+        <svg class="icon-moon" width="16" height="16" viewBox="0 0 16 16" fill="none"
+          xmlns="http://www.w3.org/2000/svg">
+          <path d="M13.5 9.5A6 6 0 0 1 6.5 2.5a6.5 6.5 0 1 0 7 7z" fill="currentColor" />
         </svg>
       </button>
     </div>
@@ -683,17 +784,20 @@
     </section>
 
     <section id="queue-section">
-      <h2>Archive Queue <span id="queue-count" style="font-weight:400; color:var(--text-3); font-family:var(--mono); text-transform:none; letter-spacing:0;"></span></h2>
+      <h2>Archive Queue <span id="queue-count"
+          style="font-weight:400; color:var(--text-3); font-family:var(--mono); text-transform:none; letter-spacing:0;"></span>
+      </h2>
       <div id="queue-list"></div>
       <div id="queue-empty" class="empty-state">No items queued. Enable auto mode and browse matched pages.</div>
-      <button class="btn-primary" id="btn-download-all" style="display:none; margin-top:14px;">Download All (One Zip)</button>
+      <button class="btn-primary" id="btn-download-all" style="display:none; margin-top:14px;">Download All (One
+        Zip)</button>
     </section>
 
     <!-- Rules -->
     <section>
       <h2>Site Rules</h2>
       <div style="display:flex; gap:8px; margin-bottom:12px;">
-        <button class="btn-small" id="btn-add-rule">+ Add Rule From Active Tab</button>
+        <button class="btn-small" id="btn-add-rule">+ Add Rule</button>
       </div>
       <ul id="rules-list">
         <li class="empty-state">Loading…</li>
@@ -721,4 +825,5 @@
   <script src="/shared/rules.js"></script>
   <script src="/options/options.js"></script>
 </body>
+
 </html>
