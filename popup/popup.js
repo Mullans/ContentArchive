@@ -31,10 +31,15 @@ const btnForce    = document.getElementById('btn-force');
 const optionsLink = document.getElementById('options-link');
 const idleActions = document.getElementById('idle-actions');
 const btnScan     = document.getElementById('btn-scan');
+const btnCreateRule = document.getElementById('btn-create-rule');
 const autoToggle  = document.getElementById('auto-toggle');
 
 const AUTO_MODE_KEY = 'autoMode';
 const ZIP_DEFAULT_KEY = 'zipByDefault';
+const RULES_KEY = 'rules';
+const RULES_SCHEMA_VERSION_KEY = 'rulesSchemaVersion';
+const RULES_SCHEMA_VERSION = 2;
+const RULES_FOCUS_REQUEST_KEY = 'rulesFocusRequest';
 const INJECT_FILES = [
   '/shared/rules.js',
   '/shared/extractor.js',
@@ -68,6 +73,7 @@ async function init() {
   btnArchive.addEventListener('click', () => doArchive(false));
   btnForce.addEventListener('click', () => doArchive(true));
   btnScan.addEventListener('click', extractCurrentPage);
+  btnCreateRule.addEventListener('click', createRuleFromCurrentSite);
   autoToggle.addEventListener('change', onAutoModeChange);
 
   const settings = await chrome.storage.local.get([AUTO_MODE_KEY, ZIP_DEFAULT_KEY]);
@@ -103,6 +109,63 @@ async function init() {
 
 async function onAutoModeChange(e) {
   await chrome.storage.local.set({ [AUTO_MODE_KEY]: e.target.checked });
+}
+
+function ensureUniqueRuleId(rules, baseId) {
+  const taken = new Set((rules || []).map((r) => String(r?.id || '')));
+  const fallback = String(baseId || 'rule').trim() || 'rule';
+  if (!taken.has(fallback)) return fallback;
+  let i = 2;
+  while (taken.has(`${fallback}-${i}`)) i += 1;
+  return `${fallback}-${i}`;
+}
+
+function buildRuleFocusRequest(ruleId) {
+  return {
+    ruleId: String(ruleId || '').trim(),
+    requestedAt: Date.now(),
+  };
+}
+
+async function createRuleFromCurrentSite() {
+  if (!activeTabId) {
+    return setStatus('No active tab found.', 'error');
+  }
+
+  btnCreateRule.disabled = true;
+  btnScan.disabled = true;
+  setStatus('Creating rule from current site…');
+
+  try {
+    const tab = await chrome.tabs.get(activeTabId);
+    const data = await chrome.storage.local.get([RULES_KEY, RULES_SCHEMA_VERSION_KEY]);
+    const storedRules = data[RULES_KEY];
+    const schemaVersion = Number(data[RULES_SCHEMA_VERSION_KEY] || 0);
+
+    let rules;
+    if (Array.isArray(storedRules) && storedRules.length === 0 && schemaVersion < RULES_SCHEMA_VERSION) {
+      rules = mergeRules(undefined);
+    } else {
+      rules = mergeRules(storedRules);
+    }
+
+    const newRule = createDefaultRule(tab?.url || '', 'comic');
+    newRule.id = ensureUniqueRuleId(rules, newRule.id);
+    rules.push(newRule);
+
+    await chrome.storage.local.set({
+      [RULES_KEY]: rules,
+      [RULES_SCHEMA_VERSION_KEY]: RULES_SCHEMA_VERSION,
+      [RULES_FOCUS_REQUEST_KEY]: buildRuleFocusRequest(newRule.id),
+    });
+
+    await chrome.runtime.openOptionsPage();
+    window.close();
+  } catch (err) {
+    setStatus(`Could not create rule: ${err?.message || 'Unknown error'}`, 'error');
+    btnCreateRule.disabled = false;
+    btnScan.disabled = false;
+  }
 }
 
 async function extractCurrentPage() {
@@ -374,4 +437,11 @@ function setStatus(msg, cls) {
   statusBar.textContent = msg;
   statusBar.className = cls || '';
   statusBar.style.display = 'flex';
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    ensureUniqueRuleId,
+    buildRuleFocusRequest,
+  };
 }

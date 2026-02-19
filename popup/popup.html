@@ -168,6 +168,30 @@
 
     #btn-scan:disabled { opacity: 0.35; cursor: default; }
 
+    #btn-create-rule {
+      background: var(--surface-2);
+      color: var(--text-2);
+      border: 1px solid var(--border-med);
+      border-radius: 5px;
+      padding: 8px 12px;
+      font-size: 11px;
+      font-family: 'Outfit', system-ui, sans-serif;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+      letter-spacing: 0.2px;
+      white-space: nowrap;
+      flex: none;
+    }
+
+    #btn-create-rule:hover:not(:disabled) {
+      color: var(--text);
+      border-color: rgba(100, 150, 220, 0.28);
+      background: #16253e;
+    }
+
+    #btn-create-rule:disabled { opacity: 0.35; cursor: default; }
+
     /* ─── Review panel ────────────────────────────── */
     #review-panel { display: none; padding: 12px 14px; }
 
@@ -403,6 +427,7 @@
   <div id="status-bar">Ready.</div>
   <div id="idle-actions">
     <label id="auto-label"><input type="checkbox" id="auto-toggle"> Auto mode</label>
+    <button id="btn-create-rule">Create Rule</button>
     <button id="btn-scan">Scan Current Page</button>
   </div>
 

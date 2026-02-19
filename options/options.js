@@ -14,6 +14,7 @@ const SKIP_LAST_IMAGES_KEY = 'skipLastImages';
 const RULES_KEY = 'rules';
 const RULES_SCHEMA_VERSION_KEY = 'rulesSchemaVersion';
 const RULES_SCHEMA_VERSION = 2;
+const RULES_FOCUS_REQUEST_KEY = 'rulesFocusRequest';
 const VISITED_KEY = 'visitedUrls';
 const ARCHIVE_HISTORY_KEY = 'archiveHistory';
 const ARCHIVE_QUEUE_KEY = 'archiveQueue';
@@ -56,10 +57,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('btn-clear-history').addEventListener('click', clearHistory);
 
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && changes[ARCHIVE_QUEUE_KEY]) {
-      renderQueue(changes[ARCHIVE_QUEUE_KEY].newValue || []);
+    if (area !== 'local') return;
+
+    if (changes[ARCHIVE_QUEUE_KEY]) renderQueue(changes[ARCHIVE_QUEUE_KEY].newValue || []);
+    if (changes[RULES_FOCUS_REQUEST_KEY]?.newValue) {
+      void handleRulesFocusRequest(changes[RULES_FOCUS_REQUEST_KEY].newValue, true);
     }
   });
+
+  await consumePendingRulesFocusRequest();
 });
 
 // ---------------------------------------------------------------------------
@@ -353,7 +359,8 @@ function renderRules(rules) {
     const rule = rules[index];
     const view = viewModels[index];
     const li = document.createElement('li');
-    li.className = 'rule-card';
+    li.className = rule.enabled !== false ? 'rule-card' : 'rule-card rule-card--disabled';
+    li.dataset.ruleId = rule.id;
 
     const simpleRow = document.createElement('div');
     simpleRow.className = 'rule-simple-row';
@@ -391,10 +398,30 @@ function renderRules(rules) {
       toggleRuleExpanded(expandedRuleIds, rule, index);
       renderRules(editableRules);
     });
+    const enableLabel = document.createElement('label');
+    enableLabel.className = 'switch switch-sm';
+    enableLabel.title = rule.enabled !== false ? 'Disable rule' : 'Enable rule';
+    const enableInput = document.createElement('input');
+    enableInput.type = 'checkbox';
+    enableInput.checked = rule.enabled !== false;
+    enableInput.addEventListener('change', () => {
+      editableRules[index].enabled = enableInput.checked;
+      li.classList.toggle('rule-card--disabled', !enableInput.checked);
+      enableLabel.title = enableInput.checked ? 'Disable rule' : 'Enable rule';
+    });
+    const enableTrack = document.createElement('div');
+    enableTrack.className = 'switch-track';
+    const enableThumb = document.createElement('div');
+    enableThumb.className = 'switch-thumb';
+    enableLabel.appendChild(enableInput);
+    enableLabel.appendChild(enableTrack);
+    enableLabel.appendChild(enableThumb);
+
     actions.appendChild(upBtn);
     actions.appendChild(downBtn);
     actions.appendChild(delBtn);
     actions.appendChild(advBtn);
+    actions.appendChild(enableLabel);
     simpleRow.appendChild(actions);
 
     const advanced = document.createElement('div');
@@ -507,6 +534,60 @@ function renderRules(rules) {
     li.appendChild(advanced);
     list.appendChild(li);
   }
+}
+
+function applyFocusRequestToExpandedSet(rules, expandedSet, request) {
+  const ruleId = String(request?.ruleId || '').trim();
+  if (!ruleId) return false;
+
+  const index = (rules || []).findIndex((rule) => String(rule?.id || '') === ruleId);
+  if (index < 0) return false;
+
+  expandedSet.add(getRuleUiKey(rules[index], index));
+  return true;
+}
+
+function scrollRuleIntoView(ruleId) {
+  const list = document.getElementById('rules-list');
+  if (!list || !list.children) return;
+
+  for (const child of list.children) {
+    if (child?.dataset?.ruleId === ruleId && typeof child.scrollIntoView === 'function') {
+      child.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+  }
+}
+
+async function handleRulesFocusRequest(request, removeAfterHandle) {
+  const handled = applyFocusRequestToExpandedSet(editableRules, expandedRuleIds, request);
+  if (!handled) return false;
+
+  renderRules(editableRules);
+  scrollRuleIntoView(String(request.ruleId));
+
+  if (removeAfterHandle) {
+    try {
+      await chrome.storage.local.remove(RULES_FOCUS_REQUEST_KEY);
+    } catch {
+      // Ignore remove failures.
+    }
+  }
+
+  return true;
+}
+
+async function consumePendingRulesFocusRequest() {
+  let request = null;
+  try {
+    const data = await chrome.storage.local.get(RULES_FOCUS_REQUEST_KEY);
+    request = data[RULES_FOCUS_REQUEST_KEY] || null;
+  } catch {
+    request = null;
+  }
+
+  if (!request) return false;
+  return handleRulesFocusRequest(request, true);
 }
 
 function makeField(labelText, control) {
@@ -748,4 +829,14 @@ function parsePatternLines(raw) {
     .split(/[\n,]/)
     .map(s => s.trim())
     .filter(Boolean);
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = {
+    createExpandedRuleIds,
+    getRuleUiKey,
+    toggleRuleExpanded,
+    buildRuleViewModels,
+    applyFocusRequestToExpandedSet,
+  };
 }

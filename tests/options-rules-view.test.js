@@ -39,7 +39,7 @@ function loadOptionsHelpers() {
     },
     chrome: {
       storage: {
-        local: { get: async () => ({}), set: async () => {} },
+        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
         onChanged: { addListener() {} },
       },
       tabs: { query: async () => [] },
@@ -59,7 +59,7 @@ function loadOptionsHelpers() {
   };
 
   vm.runInNewContext(
-    `${source}\nmodule.exports = { createExpandedRuleIds, getRuleUiKey, toggleRuleExpanded, buildRuleViewModels };`,
+    `${source}\nmodule.exports = { createExpandedRuleIds, getRuleUiKey, toggleRuleExpanded, buildRuleViewModels, applyFocusRequestToExpandedSet };`,
     context,
     { filename: 'options.js' }
   );
@@ -115,4 +115,28 @@ test('session-only expansion resets with fresh expansion state', () => {
 
   const sessionB = createExpandedRuleIds();
   assert.equal(buildRuleViewModels(rules, sessionB)[0].advancedVisible, false);
+});
+
+test('applyFocusRequestToExpandedSet expands requested rule id', () => {
+  const { createExpandedRuleIds, buildRuleViewModels, applyFocusRequestToExpandedSet } = loadOptionsHelpers();
+  const rules = [{ id: 'first' }, { id: 'target' }, { id: 'third' }];
+  const expanded = createExpandedRuleIds();
+
+  const handled = applyFocusRequestToExpandedSet(rules, expanded, { ruleId: 'target' });
+  const view = buildRuleViewModels(rules, expanded);
+
+  assert.equal(handled, true);
+  assert.deepEqual(view.map(v => v.advancedVisible), [false, true, false]);
+});
+
+test('applyFocusRequestToExpandedSet is a no-op for unknown rule ids', () => {
+  const { createExpandedRuleIds, buildRuleViewModels, applyFocusRequestToExpandedSet } = loadOptionsHelpers();
+  const rules = [{ id: 'first' }, { id: 'second' }];
+  const expanded = createExpandedRuleIds();
+
+  const handled = applyFocusRequestToExpandedSet(rules, expanded, { ruleId: 'missing' });
+  const view = buildRuleViewModels(rules, expanded);
+
+  assert.equal(handled, false);
+  assert.deepEqual(view.map(v => v.advancedVisible), [false, false]);
 });
