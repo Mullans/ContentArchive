@@ -41,7 +41,7 @@ function assignImageFilenames(images) {
   return images.map((img, i) => String(i + 1).padStart(padLen, '0') + '.' + guessExtension(img.src));
 }
 
-function buildFrontMatter({ url, title, capturedAt, type, images, ruleId }) {
+function buildFrontMatter({ url, title, capturedAt, type, images, ruleId, numbering }) {
   const lines = [
     '---',
     `url: ${url}`,
@@ -50,6 +50,9 @@ function buildFrontMatter({ url, title, capturedAt, type, images, ruleId }) {
     `type: ${type}`,
     `rule_id: ${ruleId}`,
   ];
+  if (numbering) {
+    lines.push(`numbering: ${String(numbering).replace(/:/g, '&#58;')}`);
+  }
   if (images && images.length > 0) {
     lines.push('images:');
     for (const img of images) lines.push(`  - ${img}`);
@@ -65,6 +68,8 @@ function buildFrontMatter({ url, title, capturedAt, type, images, ruleId }) {
 const BASE_DIR = 'ContentArchive';
 const VISITED_KEY = 'visitedUrls';
 const RULES_KEY = 'rules';
+const RULES_SCHEMA_VERSION_KEY = 'rulesSchemaVersion';
+const RULES_SCHEMA_VERSION = 2;
 const PENDING_MAP_KEY = 'pendingByTab'; // session storage: map of tabId → payload
 const AUTO_MODE_KEY = 'autoMode';
 const ARCHIVE_QUEUE_KEY = 'archiveQueue';
@@ -74,6 +79,13 @@ const SKIP_FIRST_IMAGES_KEY = 'skipFirstImages';
 const SKIP_LAST_IMAGES_KEY = 'skipLastImages';
 const ARCHIVE_HISTORY_KEY = 'archiveHistory';
 const DEBUG_AUTO_CAPTURE = false;
+const INJECT_FILES = [
+  '/shared/rules.js',
+  '/shared/extractor.js',
+  '/shared/turndown.js',
+  '/shared/markdown.js',
+  '/content/content.js',
+];
 
 let POLL_INTERVAL_MS = 3000;
 let MAX_MONITOR_MS = 90000;
@@ -89,8 +101,13 @@ const autoCaptureMonitors = new Map();
 // ---------------------------------------------------------------------------
 
 async function getRules() {
-  const data = await chrome.storage.local.get(RULES_KEY);
-  return mergeRules(data[RULES_KEY] || []);
+  const data = await chrome.storage.local.get([RULES_KEY, RULES_SCHEMA_VERSION_KEY]);
+  const schemaVersion = Number(data[RULES_SCHEMA_VERSION_KEY] || 0);
+  const rules = data[RULES_KEY];
+  if (Array.isArray(rules) && rules.length === 0 && schemaVersion < RULES_SCHEMA_VERSION) {
+    return mergeRules(undefined);
+  }
+  return mergeRules(rules);
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +182,77 @@ async function addToArchiveQueue(payload) {
   queue.push(item);
   await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: queue });
   await updateQueueBadge();
+}
+
+async function startDownload(opts) {
+  return new Promise((resolve, reject) => {
+    chrome.downloads.download(opts, (id) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+        return;
+      }
+      if (!id) {
+        reject(new Error('Download did not start.'));
+        return;
+      }
+      resolve(id);
+    });
+  });
+}
+
+async function waitForDownloadTerminalState(downloadId, timeoutMs) {
+  const maxWaitMs = Number.isFinite(timeoutMs) ? Math.max(1000, Math.floor(timeoutMs)) : 120000;
+
+  if (!chrome.downloads?.onChanged?.addListener) {
+    return { ok: true };
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer = null;
+
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (chrome.downloads?.onChanged?.removeListener) {
+        chrome.downloads.onChanged.removeListener(onChanged);
+      }
+      resolve(result);
+    };
+
+    const onChanged = (delta) => {
+      if (!delta || delta.id !== downloadId) return;
+      if (delta.state?.current === 'complete') {
+        done({ ok: true });
+        return;
+      }
+      if (delta.state?.current === 'interrupted') {
+        done({
+          ok: false,
+          reason: delta.error?.current || 'download-interrupted',
+        });
+      }
+    };
+
+    chrome.downloads.onChanged.addListener(onChanged);
+    timer = setTimeout(() => {
+      done({ ok: false, reason: 'download-timeout' });
+    }, maxWaitMs);
+  });
+}
+
+async function ensureDownloadsCompleted(downloadIds) {
+  for (const id of downloadIds) {
+    const result = await waitForDownloadTerminalState(id);
+    if (!result.ok) {
+      const reason = String(result.reason || 'download-failed');
+      if (reason.toLowerCase().includes('cancel')) {
+        throw new Error('Download cancelled by user. Queue item was kept.');
+      }
+      throw new Error(`Download failed: ${reason}. Queue item was kept.`);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -302,6 +390,7 @@ async function archiveQueueAsMonolithZip(items) {
       type: payload.type,
       images: filenames,
       ruleId: payload.ruleId,
+      numbering: payload.numbering,
     });
     const indexContent = payload.markdownBody
       ? frontMatter + '\n\n' + payload.markdownBody
@@ -345,16 +434,12 @@ async function archiveQueueAsMonolithZip(items) {
   const zipUrl = 'data:application/zip;base64,' + btoa(binary);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 
-  await new Promise((resolve, reject) => {
-    chrome.downloads.download({
-      url: zipUrl,
-      filename: `${BASE_DIR}/ContentArchive_batch_${stamp}.zip`,
-      conflictAction: 'overwrite',
-    }, id => {
-      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else resolve(id);
-    });
+  const batchDownloadId = await startDownload({
+    url: zipUrl,
+    filename: `${BASE_DIR}/ContentArchive_batch_${stamp}.zip`,
+    conflictAction: 'overwrite',
   });
+  await ensureDownloadsCompleted([batchDownloadId]);
 
   return { ok: true, archivedCount, isZip: true, fileCount: 1 };
 }
@@ -397,7 +482,7 @@ async function archivePayload(payload, opts) {
 
   // Build index.md content
   const frontMatter = buildFrontMatter({
-      url, title: title || 'Untitled', capturedAt, type, images: filenames, ruleId,
+      url, title: title || 'Untitled', capturedAt, type, images: filenames, ruleId, numbering: payload.numbering,
   });
   const indexContent = markdownBody
     ? frontMatter + '\n\n' + markdownBody
@@ -418,19 +503,15 @@ async function archivePayload(payload, opts) {
   let fileCount;
   if (payload.useZip && typeof fflate !== 'undefined') {
     const zipUrl = await archiveAsZip(keptImages, filenames, indexContent, slug);
-    await new Promise((resolve, reject) => {
-      chrome.downloads.download({
-        url: zipUrl,
-        filename: `${BASE_DIR}/${domain}/${slug}.zip`,
-        conflictAction: 'overwrite',
-      }, id => {
-        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-        else resolve(id);
-      });
+    const downloadId = await startDownload({
+      url: zipUrl,
+      filename: `${BASE_DIR}/${domain}/${slug}.zip`,
+      conflictAction: 'overwrite',
     });
+    await ensureDownloadsCompleted([downloadId]);
     fileCount = 1; // single zip
   } else {
-    const downloads = [];
+    const downloadIds = [];
 
     // Download images
     for (let i = 0; i < keptImages.length; i++) {
@@ -439,14 +520,9 @@ async function archivePayload(payload, opts) {
       const path = imagePath(domain, slug, filename);
 
       if (img.src.startsWith('data:')) {
-        downloads.push(downloadDataUrl(img.src, path));
+        downloadIds.push(await downloadDataUrl(img.src, path));
       } else {
-        downloads.push(new Promise((resolve, reject) => {
-          chrome.downloads.download({ url: img.src, filename: path, conflictAction: 'overwrite' }, id => {
-            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-            else resolve(id);
-          });
-        }));
+        downloadIds.push(await startDownload({ url: img.src, filename: path, conflictAction: 'overwrite' }));
       }
     }
 
@@ -458,15 +534,10 @@ async function archivePayload(payload, opts) {
     const mdUrl = 'data:text/markdown;base64,' + btoa(mdBinary);
     const mdPath = indexPath(domain, slug, version);
 
-    downloads.push(new Promise((resolve, reject) => {
-      chrome.downloads.download({ url: mdUrl, filename: mdPath, conflictAction: 'overwrite' }, id => {
-        if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-        else resolve(id);
-      });
-    }));
+    downloadIds.push(await startDownload({ url: mdUrl, filename: mdPath, conflictAction: 'overwrite' }));
 
-    await Promise.all(downloads);
-    fileCount = downloads.length;
+    await ensureDownloadsCompleted(downloadIds);
+    fileCount = downloadIds.length;
   }
 
   // Mark as visited
@@ -492,12 +563,7 @@ async function archivePayload(payload, opts) {
 // ---------------------------------------------------------------------------
 
 async function downloadDataUrl(dataUrl, filename) {
-  return new Promise((resolve, reject) => {
-    chrome.downloads.download({ url: dataUrl, filename, conflictAction: 'overwrite' }, id => {
-      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-      else resolve(id);
-    });
-  });
+  return startDownload({ url: dataUrl, filename, conflictAction: 'overwrite' });
 }
 
 // ---------------------------------------------------------------------------
@@ -568,6 +634,61 @@ function shouldAutoArchiveUrl(url, rule) {
   return includes.some(matchesPattern);
 }
 
+function isInjectableUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function originPatternsForUrl(url) {
+  try {
+    const u = new URL(url);
+    const host = u.hostname;
+    return [`http://${host}/*`, `https://${host}/*`];
+  } catch {
+    return [];
+  }
+}
+
+async function hasHostPermissionForUrl(url) {
+  if (!isInjectableUrl(url)) return false;
+  if (!chrome.permissions?.contains) return true;
+  try {
+    return await chrome.permissions.contains({ origins: originPatternsForUrl(url) });
+  } catch {
+    return false;
+  }
+}
+
+async function pingContentScript(tabId) {
+  try {
+    const resp = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+    return !!resp?.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureExtractionReady(tabId, url) {
+  if (!isInjectableUrl(url)) return false;
+  if (await pingContentScript(tabId)) return true;
+
+  if (!await hasHostPermissionForUrl(url)) return false;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: INJECT_FILES,
+    });
+  } catch {
+    return false;
+  }
+
+  return pingContentScript(tabId);
+}
+
 /**
  * Retry wrapper for content-script messaging.
  * Retries once after 1500 ms to handle the document_idle race condition
@@ -587,7 +708,11 @@ async function tryExtract(tabId, opts) {
       const resp = await chrome.tabs.sendMessage(tabId, msg);
       if (resp) return resp;
     } catch {
-      if (attempt === 0) await new Promise(r => setTimeout(r, 1500));
+      if (attempt === 0) {
+        const ready = await ensureExtractionReady(tabId, opts.url || '');
+        if (!ready) return null;
+        await new Promise(r => setTimeout(r, 200));
+      }
     }
   }
   return null;
@@ -678,6 +803,7 @@ async function runAutoCaptureMonitorTick(tabId) {
   monitor.attempts += 1;
 
   const response = await tryExtract(tabId, {
+    url: monitor.url,
     includeMarkdown: monitor.autoDownload,
     waitForImages: true,
     imageReadyMaxWaitMs: AUTO_IMAGE_READY_MAX_WAIT_MS,
@@ -791,6 +917,7 @@ async function checkAutoArchive(url, tabId) {
 
   // Ask the content script to extract (with retry for race condition)
   const response = await tryExtract(tabId, {
+    url,
     includeMarkdown: autoDownload,
     waitForImages: true,
     imageReadyMaxWaitMs: AUTO_IMAGE_READY_MAX_WAIT_MS,

@@ -12,6 +12,8 @@ const ZIP_DEFAULT_KEY = 'zipByDefault';
 const SKIP_FIRST_IMAGES_KEY = 'skipFirstImages';
 const SKIP_LAST_IMAGES_KEY = 'skipLastImages';
 const RULES_KEY = 'rules';
+const RULES_SCHEMA_VERSION_KEY = 'rulesSchemaVersion';
+const RULES_SCHEMA_VERSION = 2;
 const VISITED_KEY = 'visitedUrls';
 const ARCHIVE_HISTORY_KEY = 'archiveHistory';
 const ARCHIVE_QUEUE_KEY = 'archiveQueue';
@@ -20,7 +22,24 @@ const ARCHIVE_QUEUE_KEY = 'archiveQueue';
 // Init
 // ---------------------------------------------------------------------------
 
+function updateThemeButton() {
+  const btn = document.getElementById('btn-theme-toggle');
+  if (!btn) return;
+  const isLight = document.documentElement.dataset.theme === 'light';
+  btn.title = isLight ? 'Switch to dark mode' : 'Switch to light mode';
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
+  // Theme — theme-init.js already applied the saved theme to <html>; here we
+  // just sync the button state and wire the toggle.
+  updateThemeButton();
+  document.getElementById('btn-theme-toggle').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('caTheme', next);
+    updateThemeButton();
+  });
+
   await loadSettings();
   await loadQueue();
   await loadRules();
@@ -270,108 +289,334 @@ function formatAge(iso) {
 // Rules
 // ---------------------------------------------------------------------------
 
-// In-memory overrides: { [ruleId]: { enabled: bool, titleOverride: string|null, autoIncludePatterns: string[], autoExcludePatterns: string[] } }
-let ruleOverrides = {};
+let editableRules = [];
+let expandedRuleIds = createExpandedRuleIds();
+
+function createExpandedRuleIds() {
+  return new Set();
+}
+
+function getRuleUiKey(rule, index) {
+  if (rule?.id) return String(rule.id);
+  return `idx:${index}`;
+}
+
+function toggleRuleExpanded(expandedSet, rule, index) {
+  const key = getRuleUiKey(rule, index);
+  if (expandedSet.has(key)) expandedSet.delete(key);
+  else expandedSet.add(key);
+}
+
+function buildRuleViewModels(rules, expandedSet) {
+  return (rules || []).map((rule, index) => ({
+    id: rule?.id || `idx:${index}`,
+    index,
+    advancedVisible: expandedSet.has(getRuleUiKey(rule, index)),
+  }));
+}
 
 async function loadRules() {
-  const data = await chrome.storage.local.get(RULES_KEY);
-  const storedRules = data[RULES_KEY] || [];
-  const merged = mergeRules(storedRules);
+  const data = await chrome.storage.local.get([RULES_KEY, RULES_SCHEMA_VERSION_KEY]);
+  const storedRules = data[RULES_KEY];
+  const schemaVersion = Number(data[RULES_SCHEMA_VERSION_KEY] || 0);
 
-  // Rebuild overrides map from stored values
-  for (const r of storedRules) {
-    ruleOverrides[r.id] = {
-      enabled: r.enabled,
-      titleOverride: r.titleOverride ?? null,
-      autoIncludePatterns: Array.isArray(r.autoIncludePatterns) ? r.autoIncludePatterns.slice() : [],
-      autoExcludePatterns: Array.isArray(r.autoExcludePatterns) ? r.autoExcludePatterns.slice() : [],
-    };
+  if (Array.isArray(storedRules) && storedRules.length === 0 && schemaVersion < RULES_SCHEMA_VERSION) {
+    editableRules = mergeRules(undefined);
+  } else {
+    editableRules = mergeRules(storedRules);
   }
 
-  renderRules(merged);
+  renderRules(editableRules);
+
+  const addBtn = document.getElementById('btn-add-rule');
+  if (addBtn && !addBtn.dataset.bound) {
+    addBtn.dataset.bound = '1';
+    addBtn.addEventListener('click', addRuleFromActiveTab);
+  }
 }
 
 function renderRules(rules) {
   const list = document.getElementById('rules-list');
   list.innerHTML = '';
 
-  for (const rule of rules) {
+  if (!rules.length) {
     const li = document.createElement('li');
+    li.className = 'empty-state';
+    li.textContent = 'No rules configured. Add one.';
+    list.appendChild(li);
+    return;
+  }
 
-    const info = document.createElement('div');
-    info.className = 'rule-info';
+  const viewModels = buildRuleViewModels(rules, expandedRuleIds);
 
-    const ruleLabel = document.createElement('div');
-    ruleLabel.className = 'rule-label';
-    ruleLabel.textContent = rule.label;
+  for (let index = 0; index < rules.length; index++) {
+    const rule = rules[index];
+    const view = viewModels[index];
+    const li = document.createElement('li');
+    li.className = 'rule-card';
+
+    const simpleRow = document.createElement('div');
+    simpleRow.className = 'rule-simple-row';
+
+    const order = document.createElement('span');
+    order.className = 'rule-order';
+    order.textContent = String(index + 1);
+    simpleRow.appendChild(order);
+
+    const simpleLabel = document.createElement('div');
+    simpleLabel.className = 'rule-simple-label';
+    simpleLabel.textContent = rule.label || rule.id || `Rule ${index + 1}`;
+    simpleRow.appendChild(simpleLabel);
+
+    const actions = document.createElement('div');
+    actions.className = 'rule-actions';
+    const upBtn = document.createElement('button');
+    upBtn.className = 'btn-small';
+    upBtn.textContent = '↑';
+    upBtn.disabled = index === 0;
+    upBtn.addEventListener('click', () => moveRule(index, -1));
+    const downBtn = document.createElement('button');
+    downBtn.className = 'btn-small';
+    downBtn.textContent = '↓';
+    downBtn.disabled = index === rules.length - 1;
+    downBtn.addEventListener('click', () => moveRule(index, 1));
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn-small';
+    delBtn.textContent = 'Delete';
+    delBtn.addEventListener('click', () => removeRule(index));
+    const advBtn = document.createElement('button');
+    advBtn.className = 'btn-small';
+    advBtn.textContent = view.advancedVisible ? 'Hide Advanced' : 'Advanced Options';
+    advBtn.addEventListener('click', () => {
+      toggleRuleExpanded(expandedRuleIds, rule, index);
+      renderRules(editableRules);
+    });
+    actions.appendChild(upBtn);
+    actions.appendChild(downBtn);
+    actions.appendChild(delBtn);
+    actions.appendChild(advBtn);
+    simpleRow.appendChild(actions);
+
+    const advanced = document.createElement('div');
+    advanced.className = 'rule-advanced-panel';
+    advanced.style.display = view.advancedVisible ? 'block' : 'none';
 
     const ruleMeta = document.createElement('div');
     ruleMeta.className = 'rule-meta';
-    ruleMeta.textContent = `${rule.domain} - ${rule.type} - ${rule.urlPattern}`;
+    ruleMeta.textContent = `ID: ${rule.id}`;
+    advanced.appendChild(ruleMeta);
 
-    info.appendChild(ruleLabel);
-    info.appendChild(ruleMeta);
+    const fields = document.createElement('div');
+    fields.className = 'rule-fields';
 
-    const filters = document.createElement('div');
-    filters.className = 'rule-filters';
+    fields.appendChild(makeField('Label', makeTextInput(rule.label || '', (v) => {
+      editableRules[index].label = v;
+      renderRules(editableRules);
+    })));
+    fields.appendChild(makeField('Domain', makeTextInput(rule.domain, (v) => {
+      editableRules[index].domain = v.toLowerCase();
+      if (!editableRules[index].urlPattern) editableRules[index].urlPattern = `*://${v.toLowerCase()}/*`;
+    })));
+    fields.appendChild(makeField('ID', makeTextInput(rule.id, (v) => {
+      editableRules[index].id = v;
+    })));
+    fields.appendChild(makeField('URL Pattern', makeTextInput(rule.urlPattern, (v) => {
+      editableRules[index].urlPattern = v;
+    })));
+    fields.appendChild(makeField('Type', makeSelect(['comic', 'text', 'mixed'], rule.type, (v) => {
+      editableRules[index].type = v;
+    })));
+    fields.appendChild(makeField('Enabled', makeCheckbox(rule.enabled !== false, (v) => {
+      editableRules[index].enabled = v;
+    })));
 
-    const includeWrap = document.createElement('div');
-    includeWrap.className = 'rule-filter';
-    const includeTitle = document.createElement('div');
-    includeTitle.className = 'rule-filter-title';
-    includeTitle.textContent = 'Auto include patterns';
-    const includeInput = document.createElement('textarea');
-    includeInput.placeholder = '/chapter/*';
-    includeInput.value = (rule.autoIncludePatterns || []).join('\n');
-    includeInput.addEventListener('change', () => {
-      ruleOverrides[rule.id] = ruleOverrides[rule.id] || {};
-      ruleOverrides[rule.id].autoIncludePatterns = parsePatternLines(includeInput.value);
+    const imageInclude = makeTextarea((rule.imageStrategy?.includeSelectors || []).join('\n'), (v) => {
+      editableRules[index].imageStrategy = editableRules[index].imageStrategy || {};
+      editableRules[index].imageStrategy.includeSelectors = parsePatternLines(v);
+    }, '#reader img');
+    const imageExclude = makeTextarea((rule.imageStrategy?.excludeSelectors || []).join('\n'), (v) => {
+      editableRules[index].imageStrategy = editableRules[index].imageStrategy || {};
+      editableRules[index].imageStrategy.excludeSelectors = parsePatternLines(v);
+    }, '.ad img');
+    const textInclude = makeTextarea((rule.textStrategy?.includeSelectors || []).join('\n'), (v) => {
+      editableRules[index].textStrategy = editableRules[index].textStrategy || {};
+      editableRules[index].textStrategy.includeSelectors = parsePatternLines(v);
+    }, '#chapter');
+    const textExclude = makeTextarea((rule.textStrategy?.excludeSelectors || []).join('\n'), (v) => {
+      editableRules[index].textStrategy = editableRules[index].textStrategy || {};
+      editableRules[index].textStrategy.excludeSelectors = parsePatternLines(v);
+    }, '.ads');
+
+    const titlePreferred = makeSelect(['documentTitle', 'ogTitle', 'selector'], rule.titleStrategy?.preferred?.source || 'documentTitle', (v) => {
+      editableRules[index].titleStrategy = editableRules[index].titleStrategy || {};
+      editableRules[index].titleStrategy.preferred = editableRules[index].titleStrategy.preferred || {};
+      editableRules[index].titleStrategy.preferred.source = v;
+      if (v !== 'selector') editableRules[index].titleStrategy.preferred.selector = '';
     });
-    includeWrap.appendChild(includeTitle);
-    includeWrap.appendChild(includeInput);
-
-    const excludeWrap = document.createElement('div');
-    excludeWrap.className = 'rule-filter';
-    const excludeTitle = document.createElement('div');
-    excludeTitle.className = 'rule-filter-title';
-    excludeTitle.textContent = 'Auto exclude patterns';
-    const excludeInput = document.createElement('textarea');
-    excludeInput.placeholder = '/home*';
-    excludeInput.value = (rule.autoExcludePatterns || []).join('\n');
-    excludeInput.addEventListener('change', () => {
-      ruleOverrides[rule.id] = ruleOverrides[rule.id] || {};
-      ruleOverrides[rule.id].autoExcludePatterns = parsePatternLines(excludeInput.value);
+    const titlePreferredSelector = makeTextInput(rule.titleStrategy?.preferred?.selector || '', (v) => {
+      editableRules[index].titleStrategy = editableRules[index].titleStrategy || {};
+      editableRules[index].titleStrategy.preferred = editableRules[index].titleStrategy.preferred || {};
+      editableRules[index].titleStrategy.preferred.selector = v;
     });
-    excludeWrap.appendChild(excludeTitle);
-    excludeWrap.appendChild(excludeInput);
+    const titleFallbacks = makeTextarea(formatTitleFallbacks(rule.titleStrategy?.fallbacks || []), (v) => {
+      editableRules[index].titleStrategy = editableRules[index].titleStrategy || {};
+      editableRules[index].titleStrategy.fallbacks = parseTitleFallbacks(v);
+    }, 'ogTitle\nselector:h1');
 
-    filters.appendChild(includeWrap);
-    filters.appendChild(excludeWrap);
-    info.appendChild(filters);
-
-    // Enable/disable toggle
-    const label = document.createElement('label');
-    label.className = 'switch';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = rule.enabled !== false;
-    cb.dataset.ruleId = rule.id;
-    cb.addEventListener('change', e => {
-      ruleOverrides[rule.id] = ruleOverrides[rule.id] || {};
-      ruleOverrides[rule.id].enabled = e.target.checked;
+    const numberingSource = makeSelect(['none', 'url', 'title', 'selector'], rule.numberingStrategy?.source || 'none', (v) => {
+      editableRules[index].numberingStrategy = editableRules[index].numberingStrategy || {};
+      editableRules[index].numberingStrategy.source = v;
+      editableRules[index].numberingStrategy.enabled = v !== 'none';
     });
-    const track = document.createElement('div');
-    track.className = 'switch-track';
-    const thumb = document.createElement('div');
-    thumb.className = 'switch-thumb';
-    label.appendChild(cb);
-    label.appendChild(track);
-    label.appendChild(thumb);
+    const numberingSelector = makeTextInput(rule.numberingStrategy?.selector || '', (v) => {
+      editableRules[index].numberingStrategy = editableRules[index].numberingStrategy || {};
+      editableRules[index].numberingStrategy.selector = v;
+    });
+    const numberingRegex = makeTextInput(rule.numberingStrategy?.regex || '(\\d+)', (v) => {
+      editableRules[index].numberingStrategy = editableRules[index].numberingStrategy || {};
+      editableRules[index].numberingStrategy.regex = v;
+    });
+    const numberingCapture = makeNumberInput(rule.numberingStrategy?.captureGroup ?? 1, (v) => {
+      editableRules[index].numberingStrategy = editableRules[index].numberingStrategy || {};
+      editableRules[index].numberingStrategy.captureGroup = v;
+    });
 
-    li.appendChild(info);
-    li.appendChild(label);
+    const autoInclude = makeTextarea((rule.autoIncludePatterns || []).join('\n'), (v) => {
+      editableRules[index].autoIncludePatterns = parsePatternLines(v);
+    }, '/chapter/*');
+    const autoExclude = makeTextarea((rule.autoExcludePatterns || []).join('\n'), (v) => {
+      editableRules[index].autoExcludePatterns = parsePatternLines(v);
+    }, '/home*');
+
+    fields.appendChild(makeField('Image include selectors', imageInclude));
+    fields.appendChild(makeField('Image exclude selectors', imageExclude));
+    fields.appendChild(makeField('Text include selectors', textInclude));
+    fields.appendChild(makeField('Text exclude selectors', textExclude));
+    fields.appendChild(makeField('Title preferred source', titlePreferred));
+    fields.appendChild(makeField('Title preferred selector', titlePreferredSelector));
+    fields.appendChild(makeField('Title fallbacks', titleFallbacks));
+    fields.appendChild(makeField('Numbering source', numberingSource));
+    fields.appendChild(makeField('Numbering selector', numberingSelector));
+    fields.appendChild(makeField('Numbering regex', numberingRegex));
+    fields.appendChild(makeField('Numbering capture group', numberingCapture));
+    fields.appendChild(makeField('Auto include patterns', autoInclude));
+    fields.appendChild(makeField('Auto exclude patterns', autoExclude));
+    advanced.appendChild(fields);
+
+    li.appendChild(simpleRow);
+    li.appendChild(advanced);
     list.appendChild(li);
   }
+}
+
+function makeField(labelText, control) {
+  const wrap = document.createElement('label');
+  wrap.className = 'setting-field';
+  const title = document.createElement('span');
+  title.textContent = labelText;
+  wrap.appendChild(title);
+  wrap.appendChild(control);
+  return wrap;
+}
+
+function makeTextInput(value, onInput) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.value = value || '';
+  input.addEventListener('input', () => onInput(input.value.trim()));
+  return input;
+}
+
+function makeNumberInput(value, onInput) {
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '0';
+  input.step = '1';
+  input.value = Number.isFinite(Number(value)) ? String(Math.max(0, Math.floor(Number(value)))) : '1';
+  input.addEventListener('input', () => {
+    const n = Number(input.value);
+    onInput(Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 1);
+  });
+  return input;
+}
+
+function makeSelect(options, value, onInput) {
+  const select = document.createElement('select');
+  for (const option of options) {
+    const el = document.createElement('option');
+    el.value = option;
+    el.textContent = option;
+    if (option === value) el.selected = true;
+    select.appendChild(el);
+  }
+  select.addEventListener('change', () => onInput(select.value));
+  return select;
+}
+
+function makeCheckbox(value, onInput) {
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.checked = !!value;
+  input.addEventListener('change', () => onInput(input.checked));
+  return input;
+}
+
+function makeTextarea(value, onInput, placeholder) {
+  const input = document.createElement('textarea');
+  input.value = value || '';
+  input.placeholder = placeholder || '';
+  input.addEventListener('input', () => onInput(input.value));
+  return input;
+}
+
+function formatTitleFallbacks(fallbacks) {
+  return (Array.isArray(fallbacks) ? fallbacks : []).map((step) => {
+    if (step?.source === 'selector') return `selector:${step.selector || ''}`;
+    if (step?.source) return step.source;
+    return '';
+  }).filter(Boolean).join('\n');
+}
+
+function parseTitleFallbacks(raw) {
+  return String(raw || '')
+    .split(/\n/)
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map((line) => {
+      if (line.startsWith('selector:')) return { source: 'selector', selector: line.slice('selector:'.length).trim() };
+      if (line === 'documentTitle' || line === 'ogTitle') return { source: line, selector: '' };
+      return null;
+    })
+    .filter(Boolean);
+}
+
+function moveRule(index, delta) {
+  const target = index + delta;
+  if (target < 0 || target >= editableRules.length) return;
+  const next = editableRules.slice();
+  const [item] = next.splice(index, 1);
+  next.splice(target, 0, item);
+  editableRules = next;
+  renderRules(editableRules);
+}
+
+function removeRule(index) {
+  const key = getRuleUiKey(editableRules[index], index);
+  expandedRuleIds.delete(key);
+  editableRules = editableRules.filter((_, i) => i !== index);
+  renderRules(editableRules);
+}
+
+async function addRuleFromActiveTab() {
+  let tab;
+  try {
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  } catch {
+    tab = null;
+  }
+  const inferredUrl = tab?.url || '';
+  editableRules.push(createDefaultRule(inferredUrl, 'comic'));
+  renderRules(editableRules);
 }
 
 // ---------------------------------------------------------------------------
@@ -448,33 +693,44 @@ async function clearHistory() {
 // ---------------------------------------------------------------------------
 
 async function saveSettings() {
-  // Merge overrides into the stored rules array
-  const data = await chrome.storage.local.get(RULES_KEY);
-  const stored = data[RULES_KEY] || [];
-
-  // Apply ruleOverrides to stored rules (upsert by id)
-  const updated = mergeRules(stored).map(rule => {
-    const ov = ruleOverrides[rule.id];
-    if (!ov) return null; // no override, don't persist (keep relying on builtin)
-    return {
-      id: rule.id,
-      enabled: ov.enabled ?? rule.enabled,
-      titleOverride: ov.titleOverride ?? null,
-      autoIncludePatterns: Array.isArray(ov.autoIncludePatterns)
-        ? ov.autoIncludePatterns
-        : (rule.autoIncludePatterns || []),
-      autoExcludePatterns: Array.isArray(ov.autoExcludePatterns)
-        ? ov.autoExcludePatterns
-        : (rule.autoExcludePatterns || []),
-    };
-  }).filter(Boolean);
-
-  await chrome.storage.local.set({ [RULES_KEY]: updated });
+  const normalized = mergeRules(editableRules);
+  await requestPermissionsForRules(normalized);
+  await chrome.storage.local.set({
+    [RULES_KEY]: normalized,
+    [RULES_SCHEMA_VERSION_KEY]: RULES_SCHEMA_VERSION,
+  });
 
   // Flash "Saved!" message
   const status = document.getElementById('save-status');
   status.classList.add('visible');
   setTimeout(() => status.classList.remove('visible'), 2000);
+}
+
+async function requestPermissionsForRules(rules) {
+  if (!chrome.permissions?.request) return;
+  const origins = [];
+  const seen = new Set();
+  for (const rule of rules) {
+    if (!rule?.enabled || !rule?.domain) continue;
+    const host = String(rule.domain).trim();
+    if (!host) continue;
+    const http = `http://${host}/*`;
+    const https = `https://${host}/*`;
+    if (!seen.has(http)) {
+      seen.add(http);
+      origins.push(http);
+    }
+    if (!seen.has(https)) {
+      seen.add(https);
+      origins.push(https);
+    }
+  }
+  if (!origins.length) return;
+  try {
+    await chrome.permissions.request({ origins });
+  } catch {
+    // Ignore denial; manual scan can still work on active tab.
+  }
 }
 
 // ---------------------------------------------------------------------------

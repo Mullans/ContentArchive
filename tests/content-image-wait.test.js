@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-function loadContentScript({ lazyScrollEnabled }) {
+function loadContentScript({ lazyScrollEnabled, numberingValue = null }) {
   const calls = {
     waitForContent: 0,
     triggerLazyLoad: 0,
@@ -56,6 +56,7 @@ function loadContentScript({ lazyScrollEnabled }) {
       return calls.summarizeComicImageReadinessValue;
     },
     extractTitle: () => 'Chapter 1',
+    extractNumbering: () => numberingValue,
     extractContent: async (_rule, { title }) => ({ title, images: [{ src: 'https://img/1.jpg' }], textHtml: '' }),
     urlToSlug: () => 'chapter-1',
     htmlToMarkdown: () => 'md',
@@ -70,6 +71,14 @@ function loadContentScript({ lazyScrollEnabled }) {
 
   return { handleExtract: context.module.exports.handleExtract, calls };
 }
+
+test('handleExtract includes numbering metadata when strategy returns one', async () => {
+  const { handleExtract } = loadContentScript({ lazyScrollEnabled: true, numberingValue: '225' });
+
+  const response = await handleExtract({ type: 'EXTRACT', includeMarkdown: false });
+  assert.equal(response.ok, true);
+  assert.equal(response.payload.numbering, '225');
+});
 
 test('handleExtract keeps lazy scroll flow unchanged when enabled', async () => {
   const { handleExtract, calls } = loadContentScript({ lazyScrollEnabled: true });

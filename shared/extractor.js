@@ -75,6 +75,68 @@ function isDomainExcluded(src, excludeList) {
   }
 }
 
+function getImageIncludeSelectors(rule) {
+  const fromStrategy = Array.isArray(rule?.imageStrategy?.includeSelectors)
+    ? rule.imageStrategy.includeSelectors
+    : [];
+  const fromLegacy = rule?.imageSelector ? [rule.imageSelector] : [];
+  return (fromStrategy.length ? fromStrategy : fromLegacy)
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+}
+
+function getImageExcludeSelectors(rule) {
+  return (Array.isArray(rule?.imageStrategy?.excludeSelectors) ? rule.imageStrategy.excludeSelectors : [])
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+}
+
+function getImageExcludeDomains(rule) {
+  const fromStrategy = Array.isArray(rule?.imageStrategy?.excludeDomains)
+    ? rule.imageStrategy.excludeDomains
+    : [];
+  const fromLegacy = Array.isArray(rule?.excludeImageDomains) ? rule.excludeImageDomains : [];
+  return (fromStrategy.length ? fromStrategy : fromLegacy)
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+}
+
+function getTextIncludeSelectors(rule) {
+  const fromStrategy = Array.isArray(rule?.textStrategy?.includeSelectors)
+    ? rule.textStrategy.includeSelectors
+    : [];
+  const fromLegacy = rule?.contentSelector ? [rule.contentSelector] : [];
+  return (fromStrategy.length ? fromStrategy : fromLegacy)
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+}
+
+function getTextExcludeSelectors(rule) {
+  const fromStrategy = Array.isArray(rule?.textStrategy?.excludeSelectors)
+    ? rule.textStrategy.excludeSelectors
+    : [];
+  const fromLegacy = Array.isArray(rule?.excludeSelectors) ? rule.excludeSelectors : [];
+  return (fromStrategy.length ? fromStrategy : fromLegacy)
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+}
+
+function isElementExcluded(el, excludeSelectors, context) {
+  if (!el || !excludeSelectors.length) return false;
+  for (const selector of excludeSelectors) {
+    try {
+      for (const node of context.querySelectorAll(selector)) {
+        if (node === el) return true;
+      }
+      if (typeof el.closest === 'function' && el.closest(selector)) return true;
+      if (typeof el.matches === 'function' && el.matches(selector)) return true;
+    } catch {
+      continue;
+    }
+  }
+  return false;
+}
+
 /**
  * Collect image data from all elements matching imageSelector.
  * Also searches shadow DOM one level deep.
@@ -84,26 +146,37 @@ function isDomainExcluded(src, excludeList) {
  */
 function extractImages(rule, root) {
   root = root || (typeof document !== 'undefined' ? document : null);
-  if (!root || !rule.imageSelector) return [];
+  const includeSelectors = getImageIncludeSelectors(rule);
+  if (!root || includeSelectors.length === 0) return [];
+
+  const excludeSelectors = getImageExcludeSelectors(rule);
+  const excludeDomains = getImageExcludeDomains(rule);
 
   const results = [];
   const seen = new Set();
 
+  function collectCandidate(el, context) {
+    if (isElementExcluded(el, excludeSelectors, context)) return;
+
+    let src = null;
+
+    if (el.tagName === 'CANVAS') {
+      try { src = el.toDataURL('image/png'); } catch { /* tainted canvas, skip */ }
+    } else if (el.tagName === 'IMG') {
+      src = resolveImageSrc(el);
+    }
+
+    if (src && !seen.has(src) && !isDomainExcluded(src, excludeDomains)) {
+      seen.add(src);
+      results.push({ src, alt: el.alt || '' });
+    }
+  }
+
   function collectFrom(context) {
-    const candidates = context.querySelectorAll(rule.imageSelector);
-    for (const el of candidates) {
-      let src = null;
-
-      if (el.tagName === 'CANVAS') {
-        // canvas: export as data URL (PNG)
-        try { src = el.toDataURL('image/png'); } catch { /* tainted canvas, skip */ }
-      } else if (el.tagName === 'IMG') {
-        src = resolveImageSrc(el);
-      }
-
-      if (src && !seen.has(src) && !isDomainExcluded(src, rule.excludeImageDomains)) {
-        seen.add(src);
-        results.push({ src, alt: el.alt || '' });
+    for (const selector of includeSelectors) {
+      const candidates = context.querySelectorAll(selector);
+      for (const el of candidates) {
+        collectCandidate(el, context);
       }
     }
 
@@ -111,12 +184,10 @@ function extractImages(rule, root) {
     const allElements = context.querySelectorAll('*');
     for (const el of allElements) {
       if (el.shadowRoot) {
-        const shadowCandidates = el.shadowRoot.querySelectorAll(rule.imageSelector);
-        for (const img of shadowCandidates) {
-          const src = img.tagName === 'IMG' ? resolveImageSrc(img) : null;
-          if (src && !seen.has(src) && !isDomainExcluded(src, rule.excludeImageDomains)) {
-            seen.add(src);
-            results.push({ src, alt: img.alt || '' });
+        for (const selector of includeSelectors) {
+          const shadowCandidates = el.shadowRoot.querySelectorAll(selector);
+          for (const img of shadowCandidates) {
+            collectCandidate(img, el.shadowRoot);
           }
         }
       }
@@ -149,19 +220,28 @@ function isImgElementLoaded(img) {
  * @returns {Array<Element>}
  */
 function queryComicImageElements(rule, root) {
-  if (!root || !rule?.imageSelector || typeof root.querySelectorAll !== 'function') return [];
+  const includeSelectors = getImageIncludeSelectors(rule);
+  if (!root || includeSelectors.length === 0 || typeof root.querySelectorAll !== 'function') return [];
+
+  const excludeSelectors = getImageExcludeSelectors(rule);
 
   const images = [];
-  for (const el of root.querySelectorAll(rule.imageSelector)) {
-    if (el?.tagName === 'IMG') images.push(el);
+  for (const selector of includeSelectors) {
+    for (const el of root.querySelectorAll(selector)) {
+      if (el?.tagName === 'IMG' && !isElementExcluded(el, excludeSelectors, root)) images.push(el);
+    }
   }
 
   if (typeof root.querySelectorAll === 'function') {
     const allElements = root.querySelectorAll('*');
     for (const el of allElements) {
       if (!el?.shadowRoot || typeof el.shadowRoot.querySelectorAll !== 'function') continue;
-      for (const shadowEl of el.shadowRoot.querySelectorAll(rule.imageSelector)) {
-        if (shadowEl?.tagName === 'IMG') images.push(shadowEl);
+      for (const selector of includeSelectors) {
+        for (const shadowEl of el.shadowRoot.querySelectorAll(selector)) {
+          if (shadowEl?.tagName === 'IMG' && !isElementExcluded(shadowEl, excludeSelectors, el.shadowRoot)) {
+            images.push(shadowEl);
+          }
+        }
       }
     }
   }
@@ -177,7 +257,7 @@ function queryComicImageElements(rule, root) {
  */
 function countReadyComicImages(rule, root) {
   root = root || (typeof document !== 'undefined' ? document : null);
-  if (!root || !rule?.imageSelector) return 0;
+  if (!root) return 0;
 
   let count = 0;
   const seen = new Set();
@@ -201,7 +281,7 @@ function countReadyComicImages(rule, root) {
  */
 function summarizeComicImageReadiness(rule, root) {
   root = root || (typeof document !== 'undefined' ? document : null);
-  if (!root || !rule?.imageSelector) {
+  if (!root) {
     return { totalCount: 0, readyCount: 0, pendingCount: 0 };
   }
 
@@ -225,7 +305,7 @@ function waitForComicImagesReady(rule, opts) {
   const minReadyCount = Number.isFinite(opts.minReadyCount) ? Math.max(0, opts.minReadyCount) : 1;
   const doc = opts.doc || (typeof document !== 'undefined' ? document : null);
 
-  if (!doc || !rule?.imageSelector) {
+  if (!doc || getImageIncludeSelectors(rule).length === 0) {
     return Promise.resolve({ readyCount: 0, timedOut: false, elapsedMs: 0 });
   }
 
@@ -345,22 +425,33 @@ function waitForComicImagesReady(rule, opts) {
  */
 function extractText(rule, doc) {
   doc = doc || (typeof document !== 'undefined' ? document : null);
-  if (!doc || !rule.contentSelector) return '';
+  const includeSelectors = getTextIncludeSelectors(rule);
+  if (!doc || includeSelectors.length === 0) return '';
 
-  const original = doc.querySelector(rule.contentSelector);
-  if (!original) return '';
+  const excludeSelectors = getTextExcludeSelectors(rule);
+  const nodes = [];
+  const seen = new Set();
 
-  // Clone to avoid mutating the live DOM
-  const container = original.cloneNode(true);
-
-  // Strip excluded elements
-  for (const sel of (rule.excludeSelectors || [])) {
-    for (const el of container.querySelectorAll(sel)) {
-      el.remove();
+  for (const selector of includeSelectors) {
+    for (const node of doc.querySelectorAll(selector)) {
+      if (seen.has(node)) continue;
+      seen.add(node);
+      nodes.push(node);
     }
   }
 
-  return container.innerHTML;
+  const chunks = [];
+  for (const original of nodes) {
+    const container = original.cloneNode(true);
+    for (const sel of excludeSelectors) {
+      for (const el of container.querySelectorAll(sel)) {
+        if (typeof el.remove === 'function') el.remove();
+      }
+    }
+    chunks.push((container.innerHTML || '').trim());
+  }
+
+  return chunks.filter(Boolean).join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -379,7 +470,10 @@ function waitForContent(rule, timeoutMs, doc) {
   timeoutMs = timeoutMs || 5000;
   doc = doc || (typeof document !== 'undefined' ? document : null);
 
-  const selector = rule.imageSelector || rule.contentSelector;
+  const selector = getImageIncludeSelectors(rule)[0]
+    || getTextIncludeSelectors(rule)[0]
+    || rule.imageSelector
+    || rule.contentSelector;
   if (!doc || !selector) return Promise.resolve();
 
   return new Promise((resolve) => {

@@ -9,12 +9,17 @@
     "storage",
     "downloads",
     "webNavigation",
-    "scripting"
+    "scripting",
+    "permissions"
   ],
 
   "host_permissions": [
     "*://arenascan.com/*",
     "*://*.scribblehub.com/*"
+  ],
+
+  "optional_host_permissions": [
+    "*://*/*"
   ],
 
   "background": {

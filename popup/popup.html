@@ -4,60 +4,137 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ContentArchive</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Outfit:wght@400;500;600&family=Syne:wght@700&display=swap" rel="stylesheet">
   <style>
+    :root {
+      --bg: #070b12;
+      --surface: #0b1120;
+      --surface-2: #111b2e;
+      --border: rgba(100, 150, 220, 0.09);
+      --border-med: rgba(100, 150, 220, 0.16);
+      --text: #dae3f5;
+      --text-2: #6e83a4;
+      --text-3: #364459;
+      --accent: #e94560;
+      --accent-alpha: rgba(233, 69, 96, 0.18);
+      --success: #34d68a;
+      --warning: #f5a623;
+      --mono: 'JetBrains Mono', monospace;
+    }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      font-family: system-ui, sans-serif;
+      font-family: 'Outfit', system-ui, sans-serif;
       font-size: 13px;
-      background: #1a1a2e;
-      color: #e0e0e0;
+      background: var(--bg);
+      color: var(--text);
       width: 380px;
       min-height: 80px;
       max-height: 600px;
       overflow-y: auto;
     }
 
+    ::-webkit-scrollbar { width: 3px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-med); border-radius: 2px; }
+
+    /* ─── Header ─────────────────────────────────── */
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 10px 14px;
-      background: #16213e;
-      border-bottom: 1px solid #0f3460;
+      padding: 11px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: relative;
+    }
+
+    header::after {
+      content: '';
+      position: absolute;
+      left: 0; right: 0; bottom: -1px;
+      height: 1px;
+      background: linear-gradient(90deg, var(--accent) 0%, transparent 60%);
+      opacity: 0.5;
+    }
+
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      background: var(--accent);
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 500;
+      color: white;
+      letter-spacing: -0.5px;
     }
 
     header h1 {
-      font-size: 14px;
-      font-weight: 600;
-      color: #e94560;
+      font-family: 'Syne', system-ui, sans-serif;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
       letter-spacing: 0.5px;
+    }
+
+    header h1 em {
+      color: var(--accent);
+      font-style: normal;
     }
 
     header a {
       font-size: 11px;
-      color: #888;
+      color: var(--text-2);
       text-decoration: none;
+      padding: 4px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border-med);
+      background: var(--surface-2);
+      transition: all 0.14s;
+      font-weight: 500;
+      letter-spacing: 0.2px;
     }
 
-    header a:hover { color: #aaa; }
+    header a:hover {
+      color: var(--text);
+      border-color: rgba(100, 150, 220, 0.28);
+    }
 
+    /* ─── Status bar ──────────────────────────────── */
     #status-bar {
-      padding: 10px 14px;
-      font-size: 12px;
-      color: #aaa;
+      padding: 9px 14px;
+      font-size: 11.5px;
+      color: var(--text-2);
       text-align: center;
-      min-height: 40px;
+      min-height: 36px;
       display: flex;
       align-items: center;
       justify-content: center;
+      font-family: var(--mono);
+      letter-spacing: 0.1px;
+      border-bottom: 1px solid var(--border);
     }
 
-    #status-bar.error { color: #e94560; }
-    #status-bar.success { color: #4caf50; }
+    #status-bar.error { color: var(--accent); }
+    #status-bar.success { color: var(--success); }
 
+    /* ─── Idle actions ────────────────────────────── */
     #idle-actions {
-      padding: 0 14px 12px;
+      padding: 10px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -65,70 +142,89 @@
     }
 
     #btn-scan {
-      background: #e94560;
+      background: var(--accent);
       color: white;
       border: none;
-      border-radius: 4px;
-      padding: 8px 14px;
+      border-radius: 5px;
+      padding: 8px 16px;
       font-size: 12px;
+      font-family: 'Outfit', system-ui, sans-serif;
       font-weight: 600;
       cursor: pointer;
-      transition: opacity 0.15s;
+      transition: all 0.15s;
+      letter-spacing: 0.3px;
+      box-shadow: 0 2px 10px var(--accent-alpha);
     }
 
-    #btn-scan:hover { opacity: 0.85; }
-    #btn-scan:disabled { opacity: 0.4; cursor: default; }
+    #btn-scan:hover:not(:disabled) {
+      box-shadow: 0 4px 16px rgba(233, 69, 96, 0.3);
+      transform: translateY(-1px);
+    }
 
+    #btn-scan:active:not(:disabled) {
+      transform: none;
+      box-shadow: 0 1px 4px var(--accent-alpha);
+    }
+
+    #btn-scan:disabled { opacity: 0.35; cursor: default; }
+
+    /* ─── Review panel ────────────────────────────── */
     #review-panel { display: none; padding: 12px 14px; }
 
-    .field-row {
-      margin-bottom: 10px;
-    }
+    .field-row { margin-bottom: 10px; }
 
     label {
       display: block;
-      font-size: 11px;
-      color: #888;
-      margin-bottom: 4px;
+      font-size: 10px;
+      color: var(--text-3);
+      margin-bottom: 5px;
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.9px;
+      font-weight: 600;
     }
 
     input[type="text"] {
       width: 100%;
-      background: #0f3460;
-      border: 1px solid #1a4a80;
-      border-radius: 4px;
-      color: #e0e0e0;
-      padding: 6px 8px;
+      background: var(--surface);
+      border: 1px solid var(--border-med);
+      border-radius: 5px;
+      color: var(--text);
+      padding: 7px 10px;
       font-size: 13px;
+      font-family: 'Outfit', system-ui, sans-serif;
+      transition: border-color 0.14s, box-shadow 0.14s;
     }
 
     input[type="text"]:focus {
       outline: none;
-      border-color: #e94560;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(233, 69, 96, 0.1);
     }
 
     /* Image grid */
     #image-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
-      gap: 6px;
+      gap: 5px;
       max-height: 220px;
       overflow-y: auto;
-      background: #0a0a1a;
-      border-radius: 4px;
-      padding: 6px;
+      background: #040712;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      padding: 5px;
     }
 
     .img-thumb {
       position: relative;
       aspect-ratio: 3/4;
-      background: #111;
-      border-radius: 3px;
+      background: var(--surface-2);
+      border-radius: 4px;
       overflow: hidden;
       cursor: pointer;
+      transition: transform 0.12s;
     }
+
+    .img-thumb:hover { transform: scale(1.04); }
 
     .img-thumb img {
       width: 100%;
@@ -137,63 +233,68 @@
       display: block;
     }
 
-    .img-thumb.deselected { opacity: 0.3; }
+    .img-thumb.deselected { opacity: 0.22; }
+    .img-thumb.deselected:hover { opacity: 0.4; }
 
     .img-thumb .check-overlay {
       position: absolute;
-      top: 2px;
-      right: 2px;
-      width: 16px;
-      height: 16px;
-      background: #e94560;
+      top: 3px;
+      right: 3px;
+      width: 15px;
+      height: 15px;
+      background: var(--accent);
       border-radius: 50%;
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 10px;
+      font-size: 9px;
       color: white;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
     }
 
     .img-thumb.deselected .check-overlay { display: none; }
 
     /* Text preview */
     #text-preview {
-      background: #0a0a1a;
-      border-radius: 4px;
-      padding: 8px;
+      background: #040712;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      padding: 8px 10px;
       font-size: 11px;
-      color: #aaa;
+      color: var(--text-2);
       white-space: pre-wrap;
       max-height: 100px;
       overflow-y: auto;
-      font-family: monospace;
-      line-height: 1.5;
+      font-family: var(--mono);
+      line-height: 1.65;
     }
 
     .section-label {
       font-size: 10px;
-      color: #666;
+      color: var(--text-3);
       text-transform: uppercase;
-      letter-spacing: 0.5px;
+      letter-spacing: 0.9px;
+      font-weight: 600;
       margin-bottom: 6px;
     }
 
     /* Duplicate warning */
     #dup-warning {
       display: none;
-      background: #3a1a00;
-      border: 1px solid #8b4500;
-      border-radius: 4px;
-      padding: 6px 10px;
+      background: rgba(245, 166, 35, 0.07);
+      border: 1px solid rgba(245, 166, 35, 0.2);
+      border-left: 3px solid var(--warning);
+      border-radius: 5px;
+      padding: 7px 10px;
       font-size: 11px;
-      color: #ffaa44;
+      color: var(--warning);
       margin-bottom: 10px;
     }
 
     /* Action buttons */
     .btn-row {
       display: flex;
-      gap: 8px;
+      gap: 6px;
       margin-top: 12px;
     }
 
@@ -201,64 +302,102 @@
       flex: 1;
       padding: 8px;
       border: none;
-      border-radius: 4px;
-      font-size: 13px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-family: 'Outfit', system-ui, sans-serif;
       font-weight: 600;
       cursor: pointer;
-      transition: opacity 0.15s;
+      transition: all 0.14s;
+      letter-spacing: 0.2px;
     }
 
-    button:hover { opacity: 0.85; }
-    button:disabled { opacity: 0.4; cursor: default; }
+    button:hover { opacity: 0.88; }
+    button:disabled { opacity: 0.35; cursor: default; }
 
     #btn-archive {
-      background: #e94560;
+      background: var(--accent);
       color: white;
+      box-shadow: 0 2px 8px var(--accent-alpha);
+    }
+
+    #btn-archive:hover:not(:disabled) {
+      box-shadow: 0 3px 12px rgba(233, 69, 96, 0.3);
     }
 
     #btn-cancel {
-      background: #0f3460;
-      color: #aaa;
+      background: var(--surface-2);
+      color: var(--text-2);
+      border: 1px solid var(--border-med);
     }
+
+    #btn-cancel:hover { color: var(--text); background: #16253e; }
 
     #btn-force {
       display: none;
-      background: #8b4500;
-      color: #ffaa44;
+      background: rgba(245, 166, 35, 0.09);
+      color: var(--warning);
+      border: 1px solid rgba(245, 166, 35, 0.22);
       flex: none;
       padding: 8px 12px;
       font-size: 11px;
     }
 
-    /* Count info */
+    #btn-force:hover { background: rgba(245, 166, 35, 0.15); }
+
+    /* Meta row */
     .meta-row {
       display: flex;
       gap: 10px;
       font-size: 11px;
-      color: #666;
+      color: var(--text-3);
       margin-bottom: 8px;
+      font-family: var(--mono);
     }
 
-    .meta-row span { font-weight: 600; color: #888; }
+    .meta-row span { font-weight: 500; color: var(--text-2); }
 
+    /* Auto toggle */
     #auto-label {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 6px;
       font-size: 11px;
-      color: #888;
+      color: var(--text-2);
       cursor: pointer;
       flex: none;
       white-space: nowrap;
+      padding: 5px 10px;
+      border-radius: 4px;
+      border: 1px solid var(--border-med);
+      background: var(--surface);
+      transition: all 0.14s;
+      font-weight: 500;
+      /* override label defaults */
+      margin-bottom: 0;
+      text-transform: none;
+      letter-spacing: 0;
     }
 
-    #auto-label input[type="checkbox"] { cursor: pointer; }
+    #auto-label:hover {
+      border-color: rgba(100, 150, 220, 0.26);
+      color: var(--text);
+    }
+
+    #auto-label input[type="checkbox"] {
+      cursor: pointer;
+      accent-color: var(--accent);
+      width: 12px;
+      height: 12px;
+    }
   </style>
 </head>
 <body>
   <header>
-    <h1>ContentArchive</h1>
-    <a href="#" id="options-link">Options</a>
+    <div class="header-brand">
+      <div class="brand-mark">CA</div>
+      <h1>Content<em>Archive</em></h1>
+    </div>
+    <a href="#" id="options-link">Settings</a>
   </header>
 
   <div id="status-bar">Ready.</div>

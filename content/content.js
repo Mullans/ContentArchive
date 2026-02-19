@@ -19,6 +19,8 @@
 
 let _cachedRules = null;
 const LAZY_SCROLL_KEY = 'lazyScrollEnabled';
+const RULES_SCHEMA_VERSION_KEY = 'rulesSchemaVersion';
+const RULES_SCHEMA_VERSION = 2;
 
 /**
  * Load merged rule list from storage on first access.
@@ -27,12 +29,25 @@ const LAZY_SCROLL_KEY = 'lazyScrollEnabled';
 async function getRules() {
   if (_cachedRules) return _cachedRules;
   try {
-    const data = await chrome.storage.local.get('rules');
-    _cachedRules = mergeRules(data.rules || []);
+    const data = await chrome.storage.local.get(['rules', RULES_SCHEMA_VERSION_KEY]);
+    const schemaVersion = Number(data[RULES_SCHEMA_VERSION_KEY] || 0);
+    const rules = data.rules;
+    if (Array.isArray(rules) && rules.length === 0 && schemaVersion < RULES_SCHEMA_VERSION) {
+      _cachedRules = mergeRules(undefined);
+    } else {
+      _cachedRules = mergeRules(rules);
+    }
   } catch {
-    _cachedRules = mergeRules([]);
+    _cachedRules = mergeRules(undefined);
   }
   return _cachedRules;
+}
+
+function getPrimaryImageSelector(rule) {
+  if (rule?.imageStrategy?.includeSelectors?.length) {
+    return rule.imageStrategy.includeSelectors[0] || null;
+  }
+  return rule?.imageSelector || null;
 }
 
 async function isLazyScrollEnabled() {
@@ -54,6 +69,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       sendResponse({ error: err.message || String(err) });
     });
     return true; // keep message channel open for async response
+  }
+
+  if (msg.type === 'PING') {
+    sendResponse({ ok: true });
+    return;
   }
 
   if (msg.type === 'FETCH_BLOB') {
@@ -93,14 +113,15 @@ async function handleExtract(msg) {
   // scrollable container the reader uses (not all readers scroll via window).
   if (rule.type === 'comic') {
     const lazyScrollEnabled = await isLazyScrollEnabled();
+    const primaryImageSelector = getPrimaryImageSelector(rule);
     if (lazyScrollEnabled) {
       if (msg.autoScrollIfNeeded === true) {
         const readiness = summarizeComicImageReadiness(rule);
         if (readiness.pendingCount > 0) {
-          await triggerLazyLoad(rule.imageSelector);
+          await triggerLazyLoad(primaryImageSelector);
         }
       } else {
-        await triggerLazyLoad(rule.imageSelector);
+        await triggerLazyLoad(primaryImageSelector);
       }
     } else if (msg.waitForImages === true) {
       await waitForComicImagesReady(rule, {
@@ -115,6 +136,11 @@ async function handleExtract(msg) {
 
   // Extract content
   const payload = await extractContent(rule, { title });
+  payload.numbering = extractNumbering(rule, {
+    title,
+    url,
+    doc: typeof document !== 'undefined' ? document : null,
+  });
 
   if (msg.includeMarkdown && payload.textHtml) {
     payload.markdownBody = htmlToMarkdown(payload.textHtml);

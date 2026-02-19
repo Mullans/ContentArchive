@@ -35,6 +35,13 @@ const autoToggle  = document.getElementById('auto-toggle');
 
 const AUTO_MODE_KEY = 'autoMode';
 const ZIP_DEFAULT_KEY = 'zipByDefault';
+const INJECT_FILES = [
+  '/shared/rules.js',
+  '/shared/extractor.js',
+  '/shared/turndown.js',
+  '/shared/markdown.js',
+  '/content/content.js',
+];
 
 // ---------------------------------------------------------------------------
 // State
@@ -113,8 +120,20 @@ async function extractCurrentPage() {
       autoScrollIfNeeded: true,
     });
   } catch {
-    btnScan.disabled = false;
-    return setStatus('Content script not ready. Reload the page and try again.', 'error');
+    const injected = await ensureContentScriptReady(activeTabId);
+    if (!injected) {
+      btnScan.disabled = false;
+      return setStatus('Cannot access this page. Grant site access and try again.', 'error');
+    }
+    try {
+      response = await chrome.tabs.sendMessage(activeTabId, {
+        type: 'EXTRACT',
+        autoScrollIfNeeded: true,
+      });
+    } catch {
+      btnScan.disabled = false;
+      return setStatus('Content script not ready. Reload the page and try again.', 'error');
+    }
   }
 
   if (!response) {
@@ -131,6 +150,74 @@ async function extractCurrentPage() {
   }
 
   await showReview(response.payload);
+}
+
+async function ensureContentScriptReady(tabId) {
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    return false;
+  }
+  const url = tab?.url || '';
+  if (!isInjectableUrl(url)) return false;
+
+  if (await pingContentScript(tabId)) return true;
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: INJECT_FILES,
+    });
+    return await pingContentScript(tabId);
+  } catch {
+    const granted = await requestHostPermission(url);
+    if (!granted) return false;
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: INJECT_FILES,
+      });
+      return await pingContentScript(tabId);
+    } catch {
+      return false;
+    }
+  }
+}
+
+function isInjectableUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+async function pingContentScript(tabId) {
+  try {
+    const resp = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
+    return !!resp?.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function requestHostPermission(url) {
+  if (!chrome.permissions?.request) return false;
+  let host;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return false;
+  }
+  try {
+    return await chrome.permissions.request({
+      origins: [`http://${host}/*`, `https://${host}/*`],
+    });
+  } catch {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------------------
