@@ -59,6 +59,93 @@ async function isLazyScrollEnabled() {
   }
 }
 
+function dataUrlToByteArray(dataUrl) {
+  const value = String(dataUrl || '');
+  const idx = value.indexOf(',');
+  if (idx < 0) return null;
+  try {
+    return Array.from(Uint8Array.from(atob(value.slice(idx + 1)), (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
+
+function getImageCandidateSources(img) {
+  const values = [
+    resolveImageSrc(img),
+    img?.currentSrc || '',
+    img?.src || '',
+  ];
+  return values
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+}
+
+function captureRenderedImageBytes(src) {
+  const targetSrc = String(src || '').trim();
+  if (!targetSrc) return null;
+
+  if (targetSrc.startsWith('data:')) {
+    const bytes = dataUrlToByteArray(targetSrc);
+    if (!bytes || bytes.length === 0) return null;
+    const mime = targetSrc.split(',')[0].split(';')[0].slice(5) || 'application/octet-stream';
+    return {
+      bytes,
+      mimeType: mime,
+      source: 'data-url',
+    };
+  }
+
+  const images = typeof document !== 'undefined' && document.querySelectorAll
+    ? document.querySelectorAll('img')
+    : [];
+
+  for (const img of images) {
+    const candidates = getImageCandidateSources(img);
+    if (!candidates.includes(targetSrc)) continue;
+    if (!img.complete || Number(img.naturalWidth) <= 0 || Number(img.naturalHeight) <= 0) continue;
+
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+      ctx.drawImage(img, 0, 0);
+      const pngDataUrl = canvas.toDataURL('image/png');
+      const bytes = dataUrlToByteArray(pngDataUrl);
+      if (!bytes || bytes.length === 0) continue;
+      return {
+        bytes,
+        mimeType: 'image/png',
+        source: 'canvas',
+      };
+    } catch {
+      continue;
+    }
+  }
+
+  return null;
+}
+
+function captureImageBytesBatch(images) {
+  const list = Array.isArray(images) ? images : [];
+  const assets = [];
+  for (const entry of list) {
+    const index = Number(entry?.index);
+    if (!Number.isFinite(index) || index < 0) continue;
+    const captured = captureRenderedImageBytes(entry?.src);
+    if (!captured) continue;
+    assets.push({
+      index,
+      bytes: captured.bytes,
+      mimeType: captured.mimeType,
+      source: captured.source,
+    });
+  }
+  return { ok: true, assets };
+}
+
 // ---------------------------------------------------------------------------
 // Message handler
 // ---------------------------------------------------------------------------
@@ -86,6 +173,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         mimeType: result.mimeType,
       });
     });
+    return true;
+  }
+
+  if (msg.type === 'CAPTURE_IMAGE_BYTES') {
+    try {
+      sendResponse(captureImageBytesBatch(msg.images));
+    } catch {
+      sendResponse({ ok: true, assets: [] });
+    }
     return true;
   }
 });

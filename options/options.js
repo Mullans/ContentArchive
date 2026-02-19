@@ -138,6 +138,8 @@ function renderQueue(items) {
   count.textContent = items.length ? `(${items.length})` : '';
   empty.style.display = items.length ? 'none' : 'block';
   dlAll.style.display = items.length ? 'block' : 'none';
+  const progressEl = document.getElementById('download-progress');
+  if (progressEl) progressEl.style.display = 'none';
 
   for (const item of items) {
     const row = document.createElement('div');
@@ -209,7 +211,11 @@ async function downloadQueueItem(id, asZip, btn) {
   }
   payload.useZip = !!asZip;
 
-  const resp = await chrome.runtime.sendMessage({ type: 'ARCHIVE', payload, opts: {} });
+  const resp = await chrome.runtime.sendMessage({
+    type: 'ARCHIVE',
+    payload,
+    opts: { queueItemId: id },
+  });
   if (resp?.error) {
     if (btn) {
       btn.disabled = false;
@@ -230,6 +236,7 @@ async function dismissQueueItem(id) {
   const updated = (data[ARCHIVE_QUEUE_KEY] || []).filter(i => i.id !== id);
   await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: updated });
   await chrome.action.setBadgeText({ text: updated.length > 0 ? String(updated.length) : '' });
+  chrome.runtime.sendMessage({ type: 'DELETE_QUEUE_ASSETS', itemId: id }).catch(() => {});
 }
 
 async function downloadAll() {
@@ -251,36 +258,65 @@ async function downloadAll() {
   });
 
   const btn = document.getElementById('btn-download-all');
+  const progressEl = document.getElementById('download-progress');
   btn.disabled = true;
-  btn.textContent = 'Downloading…';
+  btn.textContent = `Processing 0 / ${items.length}…`;
+  progressEl.max = items.length;
+  progressEl.value = 0;
+  progressEl.style.display = 'block';
 
-  const resp = await chrome.runtime.sendMessage({
-    type: 'ARCHIVE_QUEUE_MONOLITH_ZIP',
-    items,
+  const port = chrome.runtime.connect({ name: 'queue-download' });
+  let settled = false;
+
+  const resetUI = () => {
+    btn.disabled = false;
+    btn.textContent = 'Download All (One Zip)';
+    progressEl.style.display = 'none';
+  };
+
+  port.onMessage.addListener(async (msg) => {
+    if (msg.type === 'PROGRESS') {
+      progressEl.value = msg.current;
+      btn.textContent = `Processing ${msg.current} / ${msg.total}…`;
+    } else if (msg.type === 'COMPRESSING') {
+      btn.textContent = 'Compressing…';
+    } else if (msg.type === 'DOWNLOADING') {
+      btn.textContent = 'Downloading…';
+    } else if (msg.type === 'DONE') {
+      settled = true;
+      if (!msg.ok) {
+        resetUI();
+        alert('No queue items could be downloaded.');
+        port.disconnect();
+        return;
+      }
+      const processedIds = Array.isArray(msg.processedIds)
+        ? msg.processedIds.map((id) => String(id)).filter(Boolean)
+        : items.map((item) => String(item.id)).filter(Boolean);
+      const latest = await chrome.storage.local.get(ARCHIVE_QUEUE_KEY);
+      const updated = removeQueueItemsById(latest[ARCHIVE_QUEUE_KEY] || [], processedIds);
+      await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: updated });
+      await chrome.action.setBadgeText({ text: updated.length > 0 ? String(updated.length) : '' });
+      resetUI();
+      port.disconnect();
+    } else if (msg.type === 'ERROR') {
+      settled = true;
+      resetUI();
+      alert(`Download failed: ${msg.error}`);
+      port.disconnect();
+    }
   });
 
-  if (resp?.error) {
-    btn.disabled = false;
-    btn.textContent = 'Download All (One Zip)';
-    alert(`Download failed: ${resp.error}`);
-    return;
-  }
+  port.onDisconnect.addListener(() => {
+    if (btn.disabled) {
+      resetUI();
+      if (!settled) {
+        alert('Download failed: Connection to background worker was interrupted.');
+      }
+    }
+  });
 
-  if (!resp?.ok) {
-    btn.disabled = false;
-    btn.textContent = 'Download All (One Zip)';
-    alert('No queue items could be downloaded.');
-    return;
-  }
-
-  const processedIds = items.map((item) => item.id);
-  const latest = await chrome.storage.local.get(ARCHIVE_QUEUE_KEY);
-  const updated = removeQueueItemsById(latest[ARCHIVE_QUEUE_KEY] || [], processedIds);
-  await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: updated });
-  await chrome.action.setBadgeText({ text: updated.length > 0 ? String(updated.length) : '' });
-
-  btn.disabled = false;
-  btn.textContent = 'Download All (One Zip)';
+  port.postMessage({ type: 'ARCHIVE_QUEUE_MONOLITH_ZIP', items });
 }
 
 function formatAge(iso) {

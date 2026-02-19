@@ -86,6 +86,11 @@ const INJECT_FILES = [
   '/shared/markdown.js',
   '/content/content.js',
 ];
+const ASSET_DB_NAME = 'contentArchiveAssets';
+const ASSET_STORE_NAME = 'queueImageAssets';
+
+let assetDbPromise = null;
+const inMemoryAssetStore = new Map();
 
 let POLL_INTERVAL_MS = 3000;
 let MAX_MONITOR_MS = 90000;
@@ -166,7 +171,7 @@ async function updateQueueBadge() {
   }
 }
 
-async function addToArchiveQueue(payload) {
+async function addToArchiveQueue(payload, tabId) {
   const item = {
     id: crypto.randomUUID(),
     queuedAt: new Date().toISOString(),
@@ -182,6 +187,7 @@ async function addToArchiveQueue(payload) {
   queue.push(item);
   await chrome.storage.local.set({ [ARCHIVE_QUEUE_KEY]: queue });
   await updateQueueBadge();
+  await captureQueueImageAssets(tabId, item.id, payload.images).catch(() => {});
 }
 
 async function startDownload(opts) {
@@ -255,6 +261,247 @@ async function ensureDownloadsCompleted(downloadIds) {
   }
 }
 
+function bytesToBase64(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  let binary = '';
+  data.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary);
+}
+
+function dataUrlFromBytes(bytes, mimeType) {
+  const mime = String(mimeType || 'application/octet-stream');
+  return `data:${mime};base64,${bytesToBase64(bytes)}`;
+}
+
+function dataUrlToBytes(dataUrl) {
+  const value = String(dataUrl || '');
+  const idx = value.indexOf(',');
+  if (idx < 0) return null;
+  try {
+    return Uint8Array.from(atob(value.slice(idx + 1)), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+function detectMimeTypeFromSrc(src) {
+  const value = String(src || '');
+  if (value.startsWith('data:')) {
+    const mime = value.split(',')[0].split(';')[0].slice(5);
+    return mime || 'application/octet-stream';
+  }
+  const lower = value.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.avif')) return 'image/avif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.jpeg') || lower.endsWith('.jpg')) return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
+function supportsIndexedDb() {
+  return typeof indexedDB !== 'undefined' && indexedDB && typeof indexedDB.open === 'function';
+}
+
+function makeQueueAssetKey(queueItemId, imageIndex) {
+  return `${String(queueItemId || '').trim()}::${Number(imageIndex)}`;
+}
+
+async function openAssetDb() {
+  if (!supportsIndexedDb()) return null;
+  if (assetDbPromise) return assetDbPromise;
+
+  assetDbPromise = new Promise((resolve) => {
+    let request;
+    try {
+      request = indexedDB.open(ASSET_DB_NAME, 1);
+    } catch {
+      resolve(null);
+      return;
+    }
+
+    request.onupgradeneeded = () => {
+      try {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(ASSET_STORE_NAME)) {
+          const store = db.createObjectStore(ASSET_STORE_NAME, { keyPath: 'key' });
+          store.createIndex('queueItemId', 'queueItemId', { unique: false });
+        }
+      } catch {
+        // Ignore upgrade failures; caller will fall back to memory cache.
+      }
+    };
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => resolve(null);
+  });
+
+  return assetDbPromise;
+}
+
+function idbRequestResult(request) {
+  return new Promise((resolve) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+  });
+}
+
+function normalizeAssetBytes(bytes) {
+  if (!bytes) return null;
+  if (bytes instanceof Uint8Array) return bytes;
+  if (typeof ArrayBuffer !== 'undefined' && ArrayBuffer.isView && ArrayBuffer.isView(bytes)) {
+    return new Uint8Array(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength || 0);
+  }
+  if (Array.isArray(bytes)) return new Uint8Array(bytes);
+  if (typeof ArrayBuffer !== 'undefined' && bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+  if (bytes.buffer && typeof bytes.byteLength === 'number') {
+    try {
+      return new Uint8Array(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength);
+    } catch {
+      // Ignore unsupported buffer shapes.
+    }
+  }
+  return null;
+}
+
+async function putQueueImageAsset(queueItemId, imageIndex, bytes, mimeType, source) {
+  const id = String(queueItemId || '').trim();
+  const idx = Number(imageIndex);
+  const normalized = normalizeAssetBytes(bytes);
+  if (!id || !Number.isFinite(idx) || idx < 0 || !normalized || normalized.length === 0) return false;
+
+  const record = {
+    key: makeQueueAssetKey(id, idx),
+    queueItemId: id,
+    imageIndex: idx,
+    bytes: normalized,
+    mimeType: String(mimeType || 'application/octet-stream'),
+    source: String(source || 'captured'),
+    capturedAt: Date.now(),
+  };
+
+  const db = await openAssetDb();
+  if (!db) {
+    inMemoryAssetStore.set(record.key, record);
+    return true;
+  }
+
+  try {
+    const tx = db.transaction(ASSET_STORE_NAME, 'readwrite');
+    tx.objectStore(ASSET_STORE_NAME).put(record);
+    await new Promise((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    return true;
+  } catch {
+    inMemoryAssetStore.set(record.key, record);
+    return true;
+  }
+}
+
+async function getQueueImageAsset(queueItemId, imageIndex) {
+  const key = makeQueueAssetKey(queueItemId, imageIndex);
+  if (inMemoryAssetStore.has(key)) {
+    const hit = inMemoryAssetStore.get(key);
+    return {
+      ...hit,
+      bytes: normalizeAssetBytes(hit?.bytes),
+    };
+  }
+
+  const db = await openAssetDb();
+  if (!db) return null;
+  try {
+    const tx = db.transaction(ASSET_STORE_NAME, 'readonly');
+    const record = await idbRequestResult(tx.objectStore(ASSET_STORE_NAME).get(key));
+    if (!record) return null;
+    return {
+      ...record,
+      bytes: normalizeAssetBytes(record.bytes),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function deleteQueueImageAssets(queueItemId) {
+  const id = String(queueItemId || '').trim();
+  if (!id) return;
+
+  const prefix = `${id}::`;
+  for (const key of inMemoryAssetStore.keys()) {
+    if (key.startsWith(prefix)) inMemoryAssetStore.delete(key);
+  }
+
+  const db = await openAssetDb();
+  if (!db || typeof IDBKeyRange === 'undefined') return;
+  try {
+    const tx = db.transaction(ASSET_STORE_NAME, 'readwrite');
+    const store = tx.objectStore(ASSET_STORE_NAME);
+    const index = store.index('queueItemId');
+    await new Promise((resolve) => {
+      const request = index.openCursor(IDBKeyRange.only(id));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        store.delete(cursor.primaryKey);
+        cursor.continue();
+      };
+      request.onerror = () => resolve();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // Ignore delete failures.
+  }
+}
+
+async function deleteQueueImageAssetsByIds(ids) {
+  for (const id of (Array.isArray(ids) ? ids : [])) {
+    await deleteQueueImageAssets(String(id));
+  }
+}
+
+async function captureQueueImageAssets(tabId, queueItemId, images) {
+  if (!tabId || !queueItemId || !Array.isArray(images) || images.length === 0) return;
+  if (!chrome.tabs?.sendMessage) return;
+
+  const requestImages = images
+    .map((img, index) => ({ index, src: String(img?.src || '') }))
+    .filter((entry) => entry.src);
+  if (!requestImages.length) return;
+
+  let response;
+  try {
+    response = await chrome.tabs.sendMessage(tabId, {
+      type: 'CAPTURE_IMAGE_BYTES',
+      images: requestImages,
+    });
+  } catch {
+    return;
+  }
+
+  const assets = Array.isArray(response?.assets) ? response.assets : [];
+  for (const asset of assets) {
+    const index = Number(asset?.index);
+    const bytes = normalizeAssetBytes(asset?.bytes);
+    if (!Number.isFinite(index) || index < 0 || !bytes || bytes.length === 0) continue;
+    const fallbackSrc = requestImages[index]?.src || '';
+    await putQueueImageAsset(
+      queueItemId,
+      index,
+      bytes,
+      asset?.mimeType || detectMimeTypeFromSrc(fallbackSrc),
+      asset?.source || 'captured'
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // File path helpers
 // ---------------------------------------------------------------------------
@@ -304,7 +551,7 @@ async function getNextVersion(domain, slug) {
 
 async function bumpVersion(domain, slug) {
   const key = `ver:${domain}:${slug}`;
-  const v = await getNextVersion(domain, slug) - 1 + 1; // current → next
+  const v = await getNextVersion(domain, slug);
   await chrome.storage.local.set({ [key]: v });
   return v;
 }
@@ -317,7 +564,36 @@ async function bumpVersion(domain, slug) {
  * Bundle index.md + images into a single .zip and return a data URL for download.
  * Uses fflate (UMD, loaded via importScripts), level 0 (store) for images.
  */
-async function archiveAsZip(images, filenames, indexContent, slug) {
+async function resolveZipImageBytes(img, imageIndex, queueItemId) {
+  const cached = queueItemId
+    ? await getQueueImageAsset(queueItemId, imageIndex)
+    : null;
+  if (cached?.bytes?.length) {
+    return {
+      bytes: cached.bytes,
+      mimeType: cached.mimeType || detectMimeTypeFromSrc(img?.src),
+    };
+  }
+
+  const src = String(img?.src || '');
+  if (!src) return null;
+  if (src.startsWith('data:')) {
+    const bytes = dataUrlToBytes(src);
+    if (!bytes) return null;
+    return { bytes, mimeType: detectMimeTypeFromSrc(src) };
+  }
+
+  const resp = await fetch(src);
+  if (!resp.ok) return null;
+  return {
+    bytes: new Uint8Array(await resp.arrayBuffer()),
+    mimeType: resp.headers?.get('content-type') || detectMimeTypeFromSrc(src),
+  };
+}
+
+async function archiveAsZip(images, filenames, indexContent, slug, opts) {
+  opts = opts || {};
+  const queueItemId = opts.queueItemId ? String(opts.queueItemId) : '';
   const zipFiles = {};
 
   // Add index.md
@@ -328,16 +604,9 @@ async function archiveAsZip(images, filenames, indexContent, slug) {
     const img = images[i];
     const filename = filenames[i];
     try {
-      let bytes;
-      if (img.src.startsWith('data:')) {
-        const b64 = img.src.split(',')[1];
-        bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-      } else {
-        const resp = await fetch(img.src);
-        if (!resp.ok) continue;
-        bytes = new Uint8Array(await resp.arrayBuffer());
-      }
-      zipFiles[`${slug}/${filename}`] = bytes;
+      const resolved = await resolveZipImageBytes(img, i, queueItemId);
+      if (!resolved?.bytes) continue;
+      zipFiles[`${slug}/${filename}`] = resolved.bytes;
     } catch {
       continue; // skip individual failures, don't abort
     }
@@ -347,30 +616,28 @@ async function archiveAsZip(images, filenames, indexContent, slug) {
   const zipped = fflate.zipSync(zipFiles, { level: 0 });
 
   // Convert to base64 data URL (URL.createObjectURL unavailable in MV3 service workers)
-  let binary = '';
-  zipped.forEach(b => binary += String.fromCharCode(b));
-  return 'data:application/zip;base64,' + btoa(binary);
+  return dataUrlFromBytes(zipped, 'application/zip');
 }
 
-async function imageToBytes(src) {
-  if (src.startsWith('data:')) {
-    const b64 = src.split(',')[1] || '';
-    return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-  }
+async function archiveQueueAsMonolithZip(items, port = null) {
+  const postPortMessage = (message) => {
+    if (!port || typeof port.postMessage !== 'function') return;
+    try {
+      port.postMessage(message);
+    } catch {
+      // Port disconnected; ignore progress updates.
+    }
+  };
 
-  const resp = await fetch(src);
-  if (!resp.ok) return null;
-  return new Uint8Array(await resp.arrayBuffer());
-}
-
-async function archiveQueueAsMonolithZip(items) {
   const zipFiles = {};
   const rules = await getRules();
   const skipCfg = await getImageSkipConfig();
   const now = new Date().toISOString();
   const folderUseCount = new Map();
+  const processedIds = [];
 
   let archivedCount = 0;
+  const validTotal = (items || []).filter(item => item?.payload?.url && item?.payload?.slug).length;
 
   for (const item of (items || [])) {
     const payload = { ...(item?.payload || {}) };
@@ -404,9 +671,13 @@ async function archiveQueueAsMonolithZip(items) {
     zipFiles[`${folder}/index.md`] = new TextEncoder().encode(indexContent);
 
     for (let i = 0; i < keptImages.length; i++) {
-      const bytes = await imageToBytes(keptImages[i].src).catch(() => null);
-      if (!bytes) continue;
-      zipFiles[`${folder}/${filenames[i]}`] = bytes;
+      const resolved = await resolveZipImageBytes(
+        keptImages[i],
+        i,
+        item?.id ? String(item.id) : ''
+      ).catch(() => null);
+      if (!resolved?.bytes) continue;
+      zipFiles[`${folder}/${filenames[i]}`] = resolved.bytes;
     }
 
     if (rule.trackVisits) await markVisited(payload.url);
@@ -422,26 +693,29 @@ async function archiveQueueAsMonolithZip(items) {
       fileCount: 1,
     });
     archivedCount += 1;
+    if (item?.id) processedIds.push(String(item.id));
+    postPortMessage({ type: 'PROGRESS', current: archivedCount, total: validTotal });
   }
 
   if (archivedCount === 0) {
     return { skipped: true, reason: 'no-queue-items-archived' };
   }
 
+  postPortMessage({ type: 'COMPRESSING' });
   const zipped = fflate.zipSync(zipFiles, { level: 0 });
-  let binary = '';
-  zipped.forEach(b => binary += String.fromCharCode(b));
-  const zipUrl = 'data:application/zip;base64,' + btoa(binary);
+  const zipUrl = dataUrlFromBytes(zipped, 'application/zip');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 
+  postPortMessage({ type: 'DOWNLOADING' });
   const batchDownloadId = await startDownload({
     url: zipUrl,
     filename: `${BASE_DIR}/ContentArchive_batch_${stamp}.zip`,
     conflictAction: 'overwrite',
   });
   await ensureDownloadsCompleted([batchDownloadId]);
+  await deleteQueueImageAssetsByIds(processedIds);
 
-  return { ok: true, archivedCount, isZip: true, fileCount: 1 };
+  return { ok: true, archivedCount, isZip: true, fileCount: 1, processedIds };
 }
 
 // ---------------------------------------------------------------------------
@@ -502,7 +776,9 @@ async function archivePayload(payload, opts) {
   // Download — zip bundle or individual files
   let fileCount;
   if (payload.useZip && typeof fflate !== 'undefined') {
-    const zipUrl = await archiveAsZip(keptImages, filenames, indexContent, slug);
+    const zipUrl = await archiveAsZip(keptImages, filenames, indexContent, slug, {
+      queueItemId: opts.queueItemId,
+    });
     const downloadId = await startDownload({
       url: zipUrl,
       filename: `${BASE_DIR}/${domain}/${slug}.zip`,
@@ -518,8 +794,14 @@ async function archivePayload(payload, opts) {
       const img = keptImages[i];
       const filename = filenames[i];
       const path = imagePath(domain, slug, filename);
+      const cached = opts.queueItemId
+        ? await getQueueImageAsset(opts.queueItemId, i)
+        : null;
 
-      if (img.src.startsWith('data:')) {
+      if (cached?.bytes?.length) {
+        const mime = cached.mimeType || detectMimeTypeFromSrc(img?.src);
+        downloadIds.push(await downloadDataUrl(dataUrlFromBytes(cached.bytes, mime), path));
+      } else if (img.src.startsWith('data:')) {
         downloadIds.push(await downloadDataUrl(img.src, path));
       } else {
         downloadIds.push(await startDownload({ url: img.src, filename: path, conflictAction: 'overwrite' }));
@@ -554,6 +836,10 @@ async function archivePayload(payload, opts) {
     isZip: !!payload.useZip,
     fileCount,
   });
+
+  if (opts.queueItemId) {
+    await deleteQueueImageAssets(opts.queueItemId);
+  }
 
   return { ok: true, fileCount, isZip: !!payload.useZip };
 }
@@ -733,7 +1019,7 @@ function logAutoCapture(...args) {
   console.debug('[auto-capture]', ...args);
 }
 
-async function archiveOrQueueAutoPayload(payload, autoDownload) {
+async function archiveOrQueueAutoPayload(payload, autoDownload, tabId) {
   if (!payload) return;
   if (autoDownload) {
     try {
@@ -744,7 +1030,7 @@ async function archiveOrQueueAutoPayload(payload, autoDownload) {
     }
   }
 
-  await addToArchiveQueue(payload);
+  await addToArchiveQueue(payload, tabId);
 }
 
 function clearAutoCaptureMonitorForTab(tabId, reason) {
@@ -770,7 +1056,7 @@ async function completeAutoCaptureMonitor(tabId, payload, reason) {
     imageCount: getPayloadImageCount(payload),
   });
 
-  await archiveOrQueueAutoPayload(payload, monitor.autoDownload);
+  await archiveOrQueueAutoPayload(payload, monitor.autoDownload, tabId);
 }
 
 async function runAutoCaptureMonitorTick(tabId) {
@@ -937,7 +1223,7 @@ async function checkAutoArchive(url, tabId) {
     return;
   }
 
-  await archiveOrQueueAutoPayload(response.payload, autoDownload);
+  await archiveOrQueueAutoPayload(response.payload, autoDownload, tabId);
 }
 
 chrome.runtime.onStartup.addListener(() => {
@@ -992,6 +1278,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'DELETE_QUEUE_ASSETS') {
+    deleteQueueImageAssets(msg.itemId)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
   if (msg.type === 'GET_PENDING') {
     // Popup asks for its tab's pending auto-mode payload
     chrome.storage.session.get(PENDING_MAP_KEY).then(data => {
@@ -1034,3 +1327,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 });
+
+if (chrome.runtime?.onConnect?.addListener) {
+  chrome.runtime.onConnect.addListener((port) => {
+    if (port.name !== 'queue-download') return;
+    port.onMessage.addListener(async (msg) => {
+      if (msg.type !== 'ARCHIVE_QUEUE_MONOLITH_ZIP') return;
+      try {
+        const result = await archiveQueueAsMonolithZip(msg.items || [], port);
+        port.postMessage(
+          result.skipped
+            ? { type: 'ERROR', error: 'No queue items could be archived.' }
+            : { type: 'DONE', ...result }
+        );
+      } catch (err) {
+        try { port.postMessage({ type: 'ERROR', error: err.message || String(err) }); }
+        catch { /* port already disconnected */ }
+      }
+    });
+  });
+}

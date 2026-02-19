@@ -10,6 +10,7 @@ function createChromeMock(state) {
       onStartup: { addListener() {} },
       onInstalled: { addListener() {} },
       onMessage: { addListener() {} },
+      onConnect: { addListener() {} },
       lastError: null,
     },
     action: {
@@ -30,7 +31,13 @@ function createChromeMock(state) {
       async get(tabId) {
         return { id: tabId, url: state.activeTabUrl };
       },
-      async sendMessage(_tabId, _msg) {
+      async sendMessage(_tabId, msg) {
+        if (msg?.type === 'CAPTURE_IMAGE_BYTES') {
+          return { ok: true, assets: [] };
+        }
+        if (msg?.type === 'PING') {
+          return { ok: true };
+        }
         const next = state.extractResponses.shift();
         return next || null;
       },

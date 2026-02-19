@@ -13,6 +13,7 @@ function createChromeMock(state) {
       onStartup: { addListener() {} },
       onInstalled: { addListener() {} },
       onMessage: { addListener() {} },
+      onConnect: { addListener() {} },
       lastError: null,
     },
     action: {
@@ -25,6 +26,7 @@ function createChromeMock(state) {
         removeListener(fn) { onChangedListeners.delete(fn); },
       },
       download(_opts, cb) {
+        state.downloadCalls.push(_opts);
         const id = nextId++;
         cb(id);
 
@@ -93,6 +95,11 @@ function loadServiceWorker(state) {
     atob,
     btoa,
     fetch: async () => ({ ok: false }),
+    fflate: {
+      zipSync() {
+        return new Uint8Array([80, 75]);
+      },
+    },
     setTimeout,
     clearTimeout,
     Date,
@@ -102,7 +109,7 @@ function loadServiceWorker(state) {
   const scriptPath = path.join(__dirname, '..', 'background', 'service-worker.js');
   const source = fs.readFileSync(scriptPath, 'utf8');
   vm.runInNewContext(
-    `${source}\nmodule.exports = { archivePayload };`,
+    `${source}\nmodule.exports = { archivePayload, archiveQueueAsMonolithZip, putQueueImageAsset, getQueueImageAsset };`,
     context,
     { filename: 'service-worker.js' }
   );
@@ -130,6 +137,7 @@ function createState() {
       autoExcludePatterns: [],
     },
     downloadTerminalStates: [],
+    downloadCalls: [],
   };
 }
 
@@ -171,4 +179,74 @@ test('archivePayload fails when download is interrupted/cancelled', async () => 
     }, {}),
     /cancelled/i
   );
+});
+
+test('archivePayload uses cached queue image bytes when available', async () => {
+  const state = createState();
+  state.downloadTerminalStates.push({ state: 'complete' }, { state: 'complete' });
+
+  const sw = loadServiceWorker(state);
+  await sw.putQueueImageAsset('q-1', 0, new Uint8Array([1, 2, 3]), 'image/png', 'canvas');
+
+  const result = await sw.archivePayload({
+    url: 'https://reader.example/ch/6',
+    title: 'Chapter 6',
+    type: 'comic',
+    ruleId: 'comic-rule',
+    images: [{ src: 'https://cdn.example/image-6.jpg' }],
+    markdownBody: 'hello',
+    slug: 'chapter-6',
+    useZip: false,
+  }, { queueItemId: 'q-1' });
+
+  assert.equal(result.ok, true);
+  const firstUrl = String(state.downloadCalls[0]?.url || '');
+  assert.equal(firstUrl.startsWith('data:'), true);
+  assert.equal(firstUrl.includes('https://cdn.example/image-6.jpg'), false);
+
+  const remaining = await sw.getQueueImageAsset('q-1', 0);
+  assert.equal(remaining, null);
+});
+
+test('archiveQueueAsMonolithZip returns processedIds for successfully archived items', async () => {
+  const state = createState();
+  state.downloadTerminalStates.push({ state: 'complete' });
+
+  const sw = loadServiceWorker(state);
+  const result = await sw.archiveQueueAsMonolithZip([
+    {
+      id: 'ok-1',
+      domain: 'reader.example',
+      payload: {
+        url: 'https://reader.example/ch/3',
+        slug: 'chapter-3',
+        title: 'Chapter 3',
+        type: 'text',
+        markdownBody: 'hello',
+        images: [],
+      },
+    },
+    {
+      id: 'skip-1',
+      domain: 'reader.example',
+      payload: {
+        url: 'https://reader.example/ch/4',
+        slug: 'chapter-4',
+        title: 'Chapter 4',
+        type: 'comic',
+        images: [],
+      },
+    },
+    {
+      id: 'invalid-1',
+      domain: 'reader.example',
+      payload: {
+        url: 'https://reader.example/ch/5',
+        title: 'Chapter 5',
+      },
+    },
+  ]);
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(Array.from(result.processedIds || []), ['ok-1']);
 });
