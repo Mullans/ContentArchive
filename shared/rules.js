@@ -42,6 +42,8 @@ const BUILTIN_RULES = [
 
     trackVisits: true,
     versionOnChange: false,
+    autoIncludePatterns: [],
+    autoExcludePatterns: [],
   },
   {
     id: 'scribblehub-chapter',
@@ -65,6 +67,8 @@ const BUILTIN_RULES = [
 
     trackVisits: true,
     versionOnChange: false,
+    autoIncludePatterns: [],
+    autoExcludePatterns: [],
   },
 ];
 

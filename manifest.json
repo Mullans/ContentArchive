@@ -30,6 +30,8 @@
       "js": [
         "shared/rules.js",
         "shared/extractor.js",
+        "shared/turndown.js",
+        "shared/markdown.js",
         "content/content.js"
       ],
       "run_at": "document_idle"

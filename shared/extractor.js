@@ -127,6 +127,211 @@ function extractImages(rule, root) {
   return results;
 }
 
+/**
+ * Return true when an IMG element appears to be loaded enough for extraction.
+ * @param {HTMLImageElement} img
+ * @returns {boolean}
+ */
+function isImgElementLoaded(img) {
+  if (!img || img.tagName !== 'IMG') return false;
+  if (!img.complete) return false;
+
+  const src = resolveImageSrc(img) || img.currentSrc || img.src || '';
+  if (src.startsWith('data:')) return true;
+
+  return Number(img.naturalWidth) > 0;
+}
+
+/**
+ * Query matching image elements from a root, including one-level shadow DOM.
+ * @param {object} rule
+ * @param {Document|Element} root
+ * @returns {Array<Element>}
+ */
+function queryComicImageElements(rule, root) {
+  if (!root || !rule?.imageSelector || typeof root.querySelectorAll !== 'function') return [];
+
+  const images = [];
+  for (const el of root.querySelectorAll(rule.imageSelector)) {
+    if (el?.tagName === 'IMG') images.push(el);
+  }
+
+  if (typeof root.querySelectorAll === 'function') {
+    const allElements = root.querySelectorAll('*');
+    for (const el of allElements) {
+      if (!el?.shadowRoot || typeof el.shadowRoot.querySelectorAll !== 'function') continue;
+      for (const shadowEl of el.shadowRoot.querySelectorAll(rule.imageSelector)) {
+        if (shadowEl?.tagName === 'IMG') images.push(shadowEl);
+      }
+    }
+  }
+
+  return images;
+}
+
+/**
+ * Count images that are both non-placeholder and loaded.
+ * @param {object} rule
+ * @param {Document|Element} [root]
+ * @returns {number}
+ */
+function countReadyComicImages(rule, root) {
+  root = root || (typeof document !== 'undefined' ? document : null);
+  if (!root || !rule?.imageSelector) return 0;
+
+  let count = 0;
+  const seen = new Set();
+  const images = queryComicImageElements(rule, root);
+  for (const img of images) {
+    const src = resolveImageSrc(img);
+    if (!src) continue;
+    if (seen.has(src)) continue;
+    if (!isImgElementLoaded(img)) continue;
+    seen.add(src);
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Summarize current comic image readiness state for scroll decisions.
+ * @param {object} rule
+ * @param {Document|Element} [root]
+ * @returns {{totalCount: number, readyCount: number, pendingCount: number}}
+ */
+function summarizeComicImageReadiness(rule, root) {
+  root = root || (typeof document !== 'undefined' ? document : null);
+  if (!root || !rule?.imageSelector) {
+    return { totalCount: 0, readyCount: 0, pendingCount: 0 };
+  }
+
+  const allImages = queryComicImageElements(rule, root);
+  const readyCount = countReadyComicImages(rule, root);
+  const totalCount = allImages.length;
+  const pendingCount = Math.max(0, totalCount - readyCount);
+  return { totalCount, readyCount, pendingCount };
+}
+
+/**
+ * Wait for comic images to become ready and settle without scrolling.
+ * @param {object} rule
+ * @param {object} [opts]
+ * @returns {Promise<{readyCount: number, timedOut: boolean, elapsedMs: number}>}
+ */
+function waitForComicImagesReady(rule, opts) {
+  opts = opts || {};
+  const maxWaitMs = Number.isFinite(opts.maxWaitMs) ? Math.max(0, opts.maxWaitMs) : 12000;
+  const settleMs = Number.isFinite(opts.settleMs) ? Math.max(0, opts.settleMs) : 1200;
+  const minReadyCount = Number.isFinite(opts.minReadyCount) ? Math.max(0, opts.minReadyCount) : 1;
+  const doc = opts.doc || (typeof document !== 'undefined' ? document : null);
+
+  if (!doc || !rule?.imageSelector) {
+    return Promise.resolve({ readyCount: 0, timedOut: false, elapsedMs: 0 });
+  }
+
+  const startedAt = Date.now();
+
+  return new Promise((resolve) => {
+    let done = false;
+    let settleTimer = null;
+    let recomputeTimer = null;
+    let maxTimer = null;
+    let lastReadyCount = -1;
+    const watched = new Set();
+
+    const cleanup = () => {
+      if (observer) observer.disconnect();
+      if (settleTimer) clearTimeout(settleTimer);
+      if (recomputeTimer) clearTimeout(recomputeTimer);
+      if (maxTimer) clearTimeout(maxTimer);
+      for (const img of watched) {
+        img.removeEventListener('load', onImgEvent);
+        img.removeEventListener('error', onImgEvent);
+      }
+      watched.clear();
+    };
+
+    const finish = (timedOut, readyCount) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve({
+        readyCount,
+        timedOut,
+        elapsedMs: Date.now() - startedAt,
+      });
+    };
+
+    const attachListeners = () => {
+      const imgs = queryComicImageElements(rule, doc);
+      for (const img of imgs) {
+        if (watched.has(img)) continue;
+        watched.add(img);
+        img.addEventListener('load', onImgEvent);
+        img.addEventListener('error', onImgEvent);
+      }
+    };
+
+    const evaluate = () => {
+      attachListeners();
+      const readyCount = countReadyComicImages(rule, doc);
+
+      if (readyCount !== lastReadyCount) {
+        lastReadyCount = readyCount;
+        if (settleTimer) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+      }
+
+      if (readyCount >= minReadyCount && !settleTimer) {
+        settleTimer = setTimeout(() => {
+          const stableReadyCount = countReadyComicImages(rule, doc);
+          if (stableReadyCount === lastReadyCount && stableReadyCount >= minReadyCount) {
+            finish(false, stableReadyCount);
+          } else {
+            lastReadyCount = stableReadyCount;
+            settleTimer = null;
+            scheduleEvaluate();
+          }
+        }, settleMs);
+      }
+    };
+
+    const scheduleEvaluate = () => {
+      if (done) return;
+      if (recomputeTimer) clearTimeout(recomputeTimer);
+      recomputeTimer = setTimeout(() => {
+        recomputeTimer = null;
+        evaluate();
+      }, 100);
+    };
+
+    const onImgEvent = () => {
+      scheduleEvaluate();
+    };
+
+    const ObserverCtor = opts.MutationObserverCtor || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+    const observer = ObserverCtor
+      ? new ObserverCtor(() => {
+          scheduleEvaluate();
+        })
+      : null;
+
+    if (observer) {
+      const target = doc.body || doc.documentElement;
+      if (target) observer.observe(target, { childList: true, subtree: true });
+    }
+
+    maxTimer = setTimeout(() => {
+      const readyCount = countReadyComicImages(rule, doc);
+      finish(true, readyCount);
+    }, maxWaitMs);
+
+    evaluate();
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Text extraction
 // ---------------------------------------------------------------------------
@@ -341,6 +546,10 @@ async function extractContent(rule, opts) {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     resolveImageSrc,
+    isImgElementLoaded,
+    countReadyComicImages,
+    summarizeComicImageReadiness,
+    waitForComicImagesReady,
     extractImages,
     extractText,
     waitForContent,

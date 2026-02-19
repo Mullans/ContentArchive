@@ -56,6 +56,29 @@
     #status-bar.error { color: #e94560; }
     #status-bar.success { color: #4caf50; }
 
+    #idle-actions {
+      padding: 0 14px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    #btn-scan {
+      background: #e94560;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+
+    #btn-scan:hover { opacity: 0.85; }
+    #btn-scan:disabled { opacity: 0.4; cursor: default; }
+
     #review-panel { display: none; padding: 12px 14px; }
 
     .field-row {
@@ -218,8 +241,7 @@
 
     .meta-row span { font-weight: 600; color: #888; }
 
-    /* Zip toggle */
-    #zip-label {
+    #auto-label {
       display: flex;
       align-items: center;
       gap: 4px;
@@ -230,7 +252,7 @@
       white-space: nowrap;
     }
 
-    #zip-label input[type="checkbox"] { cursor: pointer; }
+    #auto-label input[type="checkbox"] { cursor: pointer; }
   </style>
 </head>
 <body>
@@ -239,7 +261,11 @@
     <a href="#" id="options-link">Options</a>
   </header>
 
-  <div id="status-bar">Checking page…</div>
+  <div id="status-bar">Ready.</div>
+  <div id="idle-actions">
+    <label id="auto-label"><input type="checkbox" id="auto-toggle"> Auto mode</label>
+    <button id="btn-scan">Scan Current Page</button>
+  </div>
 
   <div id="review-panel">
     <div id="dup-warning">
@@ -268,7 +294,6 @@
     <div class="btn-row">
       <button id="btn-cancel">Cancel</button>
       <button id="btn-force">Re-archive</button>
-      <label id="zip-label"><input type="checkbox" id="zip-toggle"> Zip</label>
       <button id="btn-archive">Archive</button>
     </div>
   </div>

@@ -28,8 +28,13 @@ const metaRow     = document.getElementById('meta-row');
 const btnArchive  = document.getElementById('btn-archive');
 const btnCancel   = document.getElementById('btn-cancel');
 const btnForce    = document.getElementById('btn-force');
-const zipToggle   = document.getElementById('zip-toggle');
 const optionsLink = document.getElementById('options-link');
+const idleActions = document.getElementById('idle-actions');
+const btnScan     = document.getElementById('btn-scan');
+const autoToggle  = document.getElementById('auto-toggle');
+
+const AUTO_MODE_KEY = 'autoMode';
+const ZIP_DEFAULT_KEY = 'zipByDefault';
 
 // ---------------------------------------------------------------------------
 // State
@@ -37,6 +42,8 @@ const optionsLink = document.getElementById('options-link');
 
 let currentPayload = null;
 let selectedImages = new Set(); // indices of selected images
+let activeTabId = null;
+let zipByDefault = false;
 
 // ---------------------------------------------------------------------------
 // Init
@@ -53,10 +60,18 @@ async function init() {
   btnCancel.addEventListener('click', () => window.close());
   btnArchive.addEventListener('click', () => doArchive(false));
   btnForce.addEventListener('click', () => doArchive(true));
+  btnScan.addEventListener('click', extractCurrentPage);
+  autoToggle.addEventListener('change', onAutoModeChange);
 
-  // Restore and persist zip preference (popup-local, not extension storage)
-  zipToggle.checked = localStorage.getItem('useZip') === '1';
-  zipToggle.addEventListener('change', e => localStorage.setItem('useZip', e.target.checked ? '1' : '0'));
+  const settings = await chrome.storage.local.get([AUTO_MODE_KEY, ZIP_DEFAULT_KEY]);
+  autoToggle.checked = settings[AUTO_MODE_KEY] === true;
+  zipByDefault = settings[ZIP_DEFAULT_KEY] === true;
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes[AUTO_MODE_KEY]) autoToggle.checked = changes[AUTO_MODE_KEY].newValue === true;
+    if (changes[ZIP_DEFAULT_KEY]) zipByDefault = changes[ZIP_DEFAULT_KEY].newValue === true;
+  });
 
   // Get active tab first (needed for tab-scoped pending lookup and manual extract)
   let tab;
@@ -66,6 +81,7 @@ async function init() {
     return setStatus(`Error: ${err.message}`, 'error');
   }
   if (!tab?.id) return setStatus('No active tab found.', 'error');
+  activeTabId = tab.id;
 
   // Check for pending auto-mode payload for this tab
   const pendingResp = await chrome.runtime.sendMessage({ type: 'GET_PENDING', tabId: tab.id });
@@ -75,19 +91,44 @@ async function init() {
     return;
   }
 
-  // Manual mode: extract from active tab
+  setStatus('Ready. Click "Scan Current Page" to extract.');
+}
+
+async function onAutoModeChange(e) {
+  await chrome.storage.local.set({ [AUTO_MODE_KEY]: e.target.checked });
+}
+
+async function extractCurrentPage() {
+  if (!activeTabId) {
+    return setStatus('No active tab found.', 'error');
+  }
+
+  btnScan.disabled = true;
   setStatus('Extracting…');
 
   let response;
   try {
-    response = await chrome.tabs.sendMessage(tab.id, { type: 'EXTRACT' });
-  } catch (err) {
+    response = await chrome.tabs.sendMessage(activeTabId, {
+      type: 'EXTRACT',
+      autoScrollIfNeeded: true,
+    });
+  } catch {
+    btnScan.disabled = false;
     return setStatus('Content script not ready. Reload the page and try again.', 'error');
   }
 
-  if (!response) return setStatus('No response from content script.', 'error');
-  if (response.error) return setStatus(`Error: ${response.error}`, 'error');
-  if (!response.payload) return setStatus('Nothing to archive on this page.', 'error');
+  if (!response) {
+    btnScan.disabled = false;
+    return setStatus('No response from content script.', 'error');
+  }
+  if (response.error) {
+    btnScan.disabled = false;
+    return setStatus(`Error: ${response.error}`, 'error');
+  }
+  if (!response.payload) {
+    btnScan.disabled = false;
+    return setStatus('Nothing to archive on this page.', 'error');
+  }
 
   await showReview(response.payload);
 }
@@ -98,6 +139,7 @@ async function init() {
 
 async function showReview(payload) {
   currentPayload = payload;
+  if (idleActions) idleActions.style.display = 'none';
 
   // Check for duplicate
   const visitedResp = await chrome.runtime.sendMessage({ type: 'IS_VISITED', url: payload.url });
@@ -202,7 +244,7 @@ async function doArchive(force) {
   // Apply user edits
   const payload = { ...currentPayload };
   payload.title = titleInput.value.trim() || payload.title;
-  payload.useZip = zipToggle.checked;
+  payload.useZip = zipByDefault;
 
   // Filter images to only selected
   if (payload.images) {

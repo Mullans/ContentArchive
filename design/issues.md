@@ -1,0 +1,6 @@
+- [TODO]: Add configuration to skip first/last N images on a page when downloading images in a comic
+- [BUG]: Archive history should update as new pages are archived without having to reload the extension options page
+- [FEAT]: As part of "site rules", the user should be able to define capture patterns for images/text (ie. "#readerarea img.ts-main-image" for the arenascan pattern). Users should be set up the title, site include/exclude patterns, element include/exclude patterns, and numbering capture (ie. how to find the page number).
+- [TODO]: If an archive only contains the single "index.md" file, then it should be downloaded without being zipped even if zip mode is on.
+- [TODO]: When downloading multiple files at once, if any of the downloads are cancelled then all remaining downloads should be as well
+- [FEAT]: Add a button to the popup window that lets the user quickly add a new rule. Clicking the button should open the options page, but it should create a new rule and auto-populate the fields with data based on the page the user was just on.

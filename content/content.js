@@ -6,7 +6,9 @@
  *
  * Dependencies (loaded before this file by content_scripts order):
  *   shared/rules.js   → matchRule, extractTitle, urlToSlug, mergeRules
- *   shared/extractor.js → waitForContent, extractContent, fetchAsBuffer
+ *   shared/extractor.js → waitForContent, waitForComicImagesReady,
+ *                          summarizeComicImageReadiness,
+ *                          extractContent, fetchAsBuffer
  */
 
 'use strict';
@@ -16,6 +18,7 @@
 // ---------------------------------------------------------------------------
 
 let _cachedRules = null;
+const LAZY_SCROLL_KEY = 'lazyScrollEnabled';
 
 /**
  * Load merged rule list from storage on first access.
@@ -30,6 +33,15 @@ async function getRules() {
     _cachedRules = mergeRules([]);
   }
   return _cachedRules;
+}
+
+async function isLazyScrollEnabled() {
+  try {
+    const data = await chrome.storage.local.get(LAZY_SCROLL_KEY);
+    return data[LAZY_SCROLL_KEY] !== false;
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -80,7 +92,22 @@ async function handleExtract(msg) {
   // Pass the imageSelector so triggerLazyLoad can also scroll any custom
   // scrollable container the reader uses (not all readers scroll via window).
   if (rule.type === 'comic') {
-    await triggerLazyLoad(rule.imageSelector);
+    const lazyScrollEnabled = await isLazyScrollEnabled();
+    if (lazyScrollEnabled) {
+      if (msg.autoScrollIfNeeded === true) {
+        const readiness = summarizeComicImageReadiness(rule);
+        if (readiness.pendingCount > 0) {
+          await triggerLazyLoad(rule.imageSelector);
+        }
+      } else {
+        await triggerLazyLoad(rule.imageSelector);
+      }
+    } else if (msg.waitForImages === true) {
+      await waitForComicImagesReady(rule, {
+        maxWaitMs: msg.imageReadyMaxWaitMs,
+        settleMs: msg.imageReadySettleMs,
+      });
+    }
   }
 
   // Extract title
@@ -88,6 +115,11 @@ async function handleExtract(msg) {
 
   // Extract content
   const payload = await extractContent(rule, { title });
+
+  if (msg.includeMarkdown && payload.textHtml) {
+    payload.markdownBody = htmlToMarkdown(payload.textHtml);
+    delete payload.textHtml;
+  }
 
   // Derive folder slug
   payload.slug = urlToSlug(url, rule);
